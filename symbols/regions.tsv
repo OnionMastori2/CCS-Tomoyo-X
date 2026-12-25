@@ -1,0 +1,9 @@
+start	end	library	confidence	evidence
+8C010000	8C010138	startup	high	entry stub, BSS clear, jsr to the game's main, infinite loop
+8C010138	8C02595E	Ninja2	medium	dense ftrv/fipr/fsca/fsrra up to 8C0256AC; calls KAMUI2; called by game ~1000x
+8C02595E	8C036000	KAMUI2	medium	first non-FPU function touching system-bus regs at 8C02595E; PowerVR registers, VRAM, TA FIFO, DMAC/PVR-DMA; KAMUI2 strings
+8C036000	8C04983A	Shinobi	medium	Holly interrupts, Maple, TMU, INTC, SCIF, AICA RTC, BIOS syscalls; syMalloc thunk at 8C0483DE
+8C04983A	8C072000	CRI/Manatee	high	error strings: mwSnd*, sd*, ADX*, mwPly*/mwSfd*, LSC_*
+8C072000	8C084000	game engine?	low	unoptimised code, no hardware, called by Shinobi 42x (callbacks?) and game
+8C084000	8C094000	C runtime + game framework	low	memset at 8C0857A8; float setters, object table manager
+8C094000	8C0E8640	game	high	references game file names and Japanese text; nothing calls into it but F

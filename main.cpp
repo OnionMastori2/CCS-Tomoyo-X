@@ -1,0 +1,1164 @@
+//-----------------------------------------------------------------------------
+// CCSTNVDXbox entry point (README §5.3, §9 M2).
+//
+// Loads the game executable (D:\data\disc\1ST_READ.BIN, from your own disc)
+// into guest RAM and runs the recompiled code from its entry point.
+// Until the native SDK layer exists, the game stops at its first direct
+// hardware access; that point is printed to the debugger.
+//-----------------------------------------------------------------------------
+#include <xtl.h>
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+
+extern "C" {
+#include "runtime/sh4rt.h"
+#include "sdk/sdk.h"
+#include "sdk/platform.h"
+#include "sdk/render.h"
+int  sh4_init(const void *image, uint32_t size, uint32_t load_addr);
+void sh4_set_fault_hook(void (*hook)(const char *, uint32_t, uint32_t));
+void SH4_CALL f_8C010000(Sh4Ctx *c);
+}
+
+// No printf family here: with VS's headers it needs the Universal CRT,
+// which RXDK's libcmt doesn't provide. Messages are built by hand.
+static void Hex8(char *out, uint32_t v)
+{
+    for (int i = 7; i >= 0; i--) { out[i] = "0123456789ABCDEF"[v & 15]; v >>= 4; }
+    out[8] = 0;
+}
+
+static void ScreenLine(const char *text);   // status screen, below
+
+static void Log(const char *a, const char *b = "", const char *c = "")
+{
+    char buf[512];
+    buf[0] = 0;
+    strncat(buf, "CCSTNVD: ", sizeof(buf) - 1);
+    strncat(buf, a, sizeof(buf) - strlen(buf) - 1);
+    strncat(buf, b, sizeof(buf) - strlen(buf) - 1);
+    strncat(buf, c, sizeof(buf) - strlen(buf) - 1);
+    ScreenLine(buf);
+    strncat(buf, "\n", sizeof(buf) - strlen(buf) - 1);
+    OutputDebugStringA(buf);
+}
+
+// ---------------------------------------------------------------------------
+// Status screen: xemu doesn't show OutputDebugString, so progress and faults
+// are also drawn on screen with a small built-in 5x7 font.
+// ---------------------------------------------------------------------------
+static const struct { char ch; unsigned char rows[7]; } s_font[] = {
+    { ' ', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } },
+    { '!', { 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04 } },
+    { '(', { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 } },
+    { ')', { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 } },
+    { ',', { 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 } },
+    { '-', { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 } },
+    { '.', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C } },
+    { '/', { 0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10 } },
+    { '0', { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E } },
+    { '1', { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E } },
+    { '2', { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F } },
+    { '3', { 0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E } },
+    { '4', { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 } },
+    { '5', { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E } },
+    { '6', { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E } },
+    { '7', { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 } },
+    { '8', { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E } },
+    { '9', { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C } },
+    { ':', { 0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00 } },
+    { '=', { 0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00 } },
+    { '?', { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04 } },
+    { 'A', { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+    { 'B', { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E } },
+    { 'C', { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E } },
+    { 'D', { 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E } },
+    { 'E', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F } },
+    { 'F', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 } },
+    { 'G', { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F } },
+    { 'H', { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+    { 'I', { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E } },
+    { 'J', { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C } },
+    { 'K', { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 } },
+    { 'L', { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F } },
+    { 'M', { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 } },
+    { 'N', { 0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11 } },
+    { 'O', { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } },
+    { 'P', { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 } },
+    { 'Q', { 0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D } },
+    { 'R', { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 } },
+    { 'S', { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E } },
+    { 'T', { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 } },
+    { 'U', { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } },
+    { 'V', { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 } },
+    { 'W', { 0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A } },
+    { 'X', { 0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11 } },
+    { 'Y', { 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04 } },
+    { 'Z', { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F } },
+    { '\\', { 0x10, 0x10, 0x08, 0x04, 0x02, 0x01, 0x01 } },
+    { '_', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F } },
+};
+
+static LPDIRECT3DDEVICE8 s_dev;
+static char  s_lines[24][80];
+static int   s_nlines;
+static DWORD s_bg = 0xFF101830;
+static char  s_status[4][80];              // live lines near the bottom (frames, files, TA, messages)
+static unsigned long s_opens, s_openFails; // disc files opened (shown on the status screen)
+static char  s_lastFile[48], s_lastFail[48];
+static unsigned long s_shortReads, s_lastReadErr, s_lastShortWant, s_lastShortGot;   // failed disc reads
+
+static const unsigned char *Glyph(char ch)
+{
+    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+    for (unsigned i = 0; i < sizeof(s_font) / sizeof(s_font[0]); i++)
+        if (s_font[i].ch == ch) return s_font[i].rows;
+    return s_font[0].rows;                  // unknown -> blank (sorted: ' ' is first)
+}
+
+static void InitVideo()
+{
+    LPDIRECT3D8 d3d = Direct3DCreate8(D3D_SDK_VERSION);
+    if (!d3d) return;
+    D3DPRESENT_PARAMETERS pp;
+    ZeroMemory(&pp, sizeof(pp));
+    pp.BackBufferWidth = 640;
+    pp.BackBufferHeight = 480;
+    pp.BackBufferFormat = D3DFMT_LIN_A8R8G8B8;               // alpha kept: destination-alpha blends, render to texture
+    pp.BackBufferCount = 1;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.EnableAutoDepthStencil = TRUE;                       // the game's polygons are depth tested
+    pp.AutoDepthStencilFormat = D3DFMT_LIN_D24S8;
+    pp.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;   // the game waits for vblank itself
+    if (FAILED(d3d->CreateDevice(0, D3DDEVTYPE_HAL, NULL, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &s_dev)))
+        s_dev = NULL;
+}
+
+static void DrawScreen()
+{
+    if (!s_dev) return;
+    s_dev->Clear(0, NULL, D3DCLEAR_TARGET, s_bg, 1.0f, 0);
+    LPDIRECT3DSURFACE8 bb = NULL;
+    D3DLOCKED_RECT lr;
+    if (SUCCEEDED(s_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) &&
+        SUCCEEDED(bb->LockRect(&lr, NULL, 0))) {
+        const int scale = 2, x0 = 48, y0 = 40;
+        for (int ln = 0; ln < s_nlines; ln++) {
+            for (int i = 0; s_lines[ln][i]; i++) {
+                const unsigned char *g = Glyph(s_lines[ln][i]);
+                for (int gy = 0; gy < 7; gy++)
+                    for (int gx = 0; gx < 5; gx++) {
+                        if (!(g[gy] & (0x10 >> gx))) continue;
+                        for (int sy = 0; sy < scale; sy++) {
+                            int px = x0 + (i * 6 + gx) * scale, py = y0 + (ln * 10 + gy) * scale + sy;
+                            if (py >= 480 || px + scale > 640) continue;
+                            DWORD *row = (DWORD *)((BYTE *)lr.pBits + py * lr.Pitch);
+                            for (int sx = 0; sx < scale; sx++) row[px + sx] = 0xFFFFFFFF;
+                        }
+                    }
+            }
+        }
+        for (int ln = 0; ln < 4; ln++)                     // status lines, rows 18-21
+        for (int i = 0; s_status[ln][i]; i++) {
+            const unsigned char *g = Glyph(s_status[ln][i]);
+            for (int gy = 0; gy < 7; gy++)
+                for (int gx = 0; gx < 5; gx++) {
+                    if (!(g[gy] & (0x10 >> gx))) continue;
+                    for (int sy = 0; sy < scale; sy++) {
+                        int px = x0 + (i * 6 + gx) * scale, py = y0 + ((18 + ln) * 10 + gy) * scale + sy;
+                        if (py >= 480 || px + scale > 640) continue;
+                        DWORD *row = (DWORD *)((BYTE *)lr.pBits + py * lr.Pitch);
+                        for (int sx = 0; sx < scale; sx++) row[px + sx] = 0xFF80FF80;
+                    }
+                }
+        }
+        bb->UnlockRect();
+    }
+    if (bb) bb->Release();
+    s_dev->Present(NULL, NULL, NULL, NULL);
+}
+
+static void ScreenLine(const char *text)
+{
+    // 2x-scaled 5x7 glyphs on a 6-pixel pitch: 45 characters fit between the margins.
+    const int maxc = (640 - 2 * 48) / (6 * 2);
+    if (strncmp(text, "CCSTNVD: ", 9) == 0) text += 9;     // prefix is for the debugger log only
+    do {
+        if (s_nlines >= 24) { memmove(s_lines[0], s_lines[1], sizeof(s_lines[0]) * 23); s_nlines = 23; }
+        int n = (int)strlen(text);
+        if (n > maxc) {                                    // wrap at the last space that fits
+            n = maxc;
+            for (int k = maxc; k > maxc / 2; k--) if (text[k] == ' ') { n = k; break; }
+        }
+        memcpy(s_lines[s_nlines], text, (size_t)n);
+        s_lines[s_nlines][n] = 0;
+        s_nlines++;
+        text += n;
+        while (*text == ' ') text++;
+    } while (*text);
+    DrawScreen();
+}
+
+static void Halt() { for (;;) { DrawScreen(); Sleep(500); } }   // keep showing the state
+
+// ---------------------------------------------------------------------------
+// Platform interface for the native SDK layer (sdk/platform.h)
+// ---------------------------------------------------------------------------
+/* Controller (README §5.6.1): the Duke pad in Dreamcast terms. A, B, X, Y and Start
+ * as labelled; D-pad; left stick = analog stick; triggers = L/R. Back and the
+ * Black/White buttons have no Dreamcast counterpart on the standard controller. */
+static HANDLE s_pads[4];
+static void PadsInit()
+{
+    XInitDevices(0, NULL);
+}
+static void PadsUpdate()
+{
+    DWORD ins = 0, outs = 0;
+    if (XGetDeviceChanges(XDEVICE_TYPE_GAMEPAD, &ins, &outs)) {
+        for (int i = 0; i < 4; i++) {
+            if ((outs & (1u << i)) && s_pads[i]) { XInputClose(s_pads[i]); s_pads[i] = NULL; }
+            if ((ins & (1u << i)) && !s_pads[i]) s_pads[i] = XInputOpen(XDEVICE_TYPE_GAMEPAD, i, XDEVICE_NO_SLOT, NULL);
+        }
+    }
+}
+static volatile unsigned long s_padReads, s_vblankWaits;   // guest activity (freeze report)
+extern "C" void plat_pad_read(int port, PlatPad *out)
+{
+    XINPUT_STATE st;
+    s_padReads++;
+    out->buttons = 0; out->ltrig = out->rtrig = 0; out->x = out->y = 0x80;
+    if (port < 0 || port > 3) return;
+    if (port == 0) PadsUpdate();
+    if (!s_pads[port] || XInputGetState(s_pads[port], &st) != ERROR_SUCCESS) return;
+    const XINPUT_GAMEPAD &g = st.Gamepad;
+    unsigned short b = 0;
+    if (g.bAnalogButtons[XINPUT_GAMEPAD_A] > 30) b |= 0x0004;      // A
+    if (g.bAnalogButtons[XINPUT_GAMEPAD_B] > 30) b |= 0x0002;      // B
+    if (g.bAnalogButtons[XINPUT_GAMEPAD_X] > 30) b |= 0x0400;      // X
+    if (g.bAnalogButtons[XINPUT_GAMEPAD_Y] > 30) b |= 0x0200;      // Y
+    if (g.wButtons & XINPUT_GAMEPAD_START)      b |= 0x0008;
+    if (g.wButtons & XINPUT_GAMEPAD_DPAD_UP)    b |= 0x0010;
+    if (g.wButtons & XINPUT_GAMEPAD_DPAD_DOWN)  b |= 0x0020;
+    if (g.wButtons & XINPUT_GAMEPAD_DPAD_LEFT)  b |= 0x0040;
+    if (g.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) b |= 0x0080;
+    out->buttons = b;
+    out->ltrig = g.bAnalogButtons[XINPUT_GAMEPAD_LEFT_TRIGGER];
+    out->rtrig = g.bAnalogButtons[XINPUT_GAMEPAD_RIGHT_TRIGGER];
+    out->x = (unsigned char)((g.sThumbLX >> 8) + 128);
+    out->y = (unsigned char)(127 - (g.sThumbLY >> 8));            // Dreamcast: down is positive
+}
+
+/* Monotonic microseconds for the guest's timers (TMU). File-scope state only: a
+ * function-local static would need thread-local storage for MSVC's thread-safe
+ * initialisation, which the Xbox runtime lacks (the project also sets
+ * /Zc:threadSafeInit-). */
+static LARGE_INTEGER s_clockFreq;
+static unsigned long long ClockUs()
+{
+    LARGE_INTEGER &freq = s_clockFreq;
+    LARGE_INTEGER now;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    return (unsigned long long)(now.QuadPart / freq.QuadPart) * 1000000ull +
+           (unsigned long long)(now.QuadPart % freq.QuadPart) * 1000000ull / (unsigned long long)freq.QuadPart;
+}
+
+/* ---- audio (README §5.7) ------------------------------------------------------
+ * One looping DirectSound buffer, 44,100 Hz stereo 16-bit. A high-priority thread
+ * keeps SND_AHEAD frames of mix written ahead of the play cursor, pulling it from
+ * the SDK's mixer (sdk/mwsnd.c: CRI's sound ports), so the game's streaming follows
+ * the audio hardware's clock. */
+#define SND_FRAMES   8192                   // ring: ~186 ms
+#define SND_CHUNK    512                    // frames mixed per step (~11.6 ms)
+#define SND_AHEAD    (SND_CHUNK * 6)        // ~70 ms of latency
+static LPDIRECTSOUND8       s_ds;
+static LPDIRECTSOUNDBUFFER8 s_dsb;
+static short               *s_sndMem;
+static CRITICAL_SECTION     s_sndLock;
+static bool                 s_sndLockInit;
+static volatile unsigned long s_sndUnderruns;
+
+extern "C" void plat_audio_lock(void)   { if (s_sndLockInit) EnterCriticalSection(&s_sndLock); }
+extern "C" void plat_audio_unlock(void) { if (s_sndLockInit) LeaveCriticalSection(&s_sndLock); }
+
+static DWORD WINAPI SoundThread(LPVOID)
+{
+    const DWORD bytes = SND_FRAMES * 4, chunk = SND_CHUNK * 4, ahead = SND_AHEAD * 4;
+    DWORD wr = ahead;                       // next byte to write; [0, ahead) starts silent
+    for (;;) {
+        DWORD play = 0, dummy = 0;
+        s_dsb->GetCurrentPosition(&play, &dummy);
+        DWORD lead = (wr + bytes - play) % bytes;
+        if (lead > bytes - 2 * chunk) {     // the cursor passed us: restart just ahead of it
+            s_sndUnderruns++;
+            wr = (play / chunk + 1) * chunk % bytes;
+            lead = (wr + bytes - play) % bytes;
+        }
+        while (lead < ahead) {
+            snd_mix(s_sndMem + wr / 2, SND_CHUNK);
+            wr = (wr + chunk) % bytes;
+            lead += chunk;
+        }
+        DirectSoundDoWork();
+        Sleep(4);
+    }
+}
+
+static void SoundInit()
+{
+    InitializeCriticalSection(&s_sndLock);
+    s_sndLockInit = true;
+    if (FAILED(DirectSoundCreate(NULL, &s_ds, NULL))) { Log("audio: DirectSoundCreate failed"); return; }
+    WAVEFORMATEX wf;
+    memset(&wf, 0, sizeof wf);
+    wf.wFormatTag = WAVE_FORMAT_PCM;
+    wf.nChannels = 2;
+    wf.nSamplesPerSec = 44100;
+    wf.wBitsPerSample = 16;
+    wf.nBlockAlign = 4;
+    wf.nAvgBytesPerSec = 44100 * 4;
+    DSBUFFERDESC bd;
+    memset(&bd, 0, sizeof bd);
+    bd.dwSize = sizeof bd;
+    bd.dwBufferBytes = SND_FRAMES * 4;
+    bd.lpwfxFormat = &wf;
+    if (FAILED(s_ds->CreateSoundBuffer(&bd, &s_dsb, NULL))) { Log("audio: CreateSoundBuffer failed"); return; }
+    LPVOID p1 = NULL, p2 = NULL;
+    DWORD n1 = 0, n2 = 0;
+    if (FAILED(s_dsb->Lock(0, SND_FRAMES * 4, &p1, &n1, &p2, &n2, DSBLOCK_ENTIREBUFFER)) || !p1 || n1 < SND_FRAMES * 4) {
+        Log("audio: Lock failed");
+        return;
+    }
+    s_sndMem = (short *)p1;
+    memset(s_sndMem, 0, SND_FRAMES * 4);
+    s_dsb->Unlock(p1, n1, p2, n2);
+    snd_mixer_attach();                     // from now on the ports' play positions follow this thread
+    s_dsb->Play(0, 0, DSBPLAY_LOOPING);
+    HANDLE t = CreateThread(NULL, 0, SoundThread, NULL, 0, NULL);
+    if (t) { SetThreadPriority(t, THREAD_PRIORITY_TIME_CRITICAL); CloseHandle(t); }
+}
+
+/* The display's vertical blank drives the guest's VBlank interrupts. */
+static volatile unsigned long s_vblanks;
+static void __cdecl OnVBlank(D3DVBLANKDATA *)
+{
+    s_vblanks++;
+    sh4_vblank_tick();
+}
+
+/* ---- renderer back-end (README §5.5) ------------------------------------------
+ * sdk/render.c turns each frame's TA lists into strips of pre-transformed vertices
+ * whose layout is D3D's XYZRHW | DIFFUSE | SPECULAR | TEX1; this draws them. */
+#define RFVF (D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX1)
+static unsigned long s_frames;
+static bool s_gameShown;                    // the game has drawn: stop showing the status screen
+static void Dec(char *out, unsigned long v)
+{
+    char t[12]; int n = 0;
+    do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v && n < 11);
+    while (n) *out++ = t[--n];
+    *out = 0;
+}
+
+// Xbox swizzled layout: Morton order, x in the low bit of each pair; the larger side's
+// extra bits above.
+static DWORD Swz(DWORD x, DWORD y, DWORD w, DWORD h)
+{
+    DWORD r = 0, bit = 0;
+    for (DWORD mw = w >> 1, mh = h >> 1, xs = x, ys = y; mw || mh; ) {
+        if (mw) { r |= (xs & 1) << bit; bit++; xs >>= 1; mw >>= 1; }
+        if (mh) { r |= (ys & 1) << bit; bit++; ys >>= 1; mh >>= 1; }
+    }
+    return r;
+}
+/* Textures keep the precision of their Dreamcast source: 16-bit formats stay 16-bit
+ * (half the memory of 8888; the 64 MB console has little to spare after the guest's
+ * RAM and VRAM). A failed create returns NULL: sdk/render.c evicts and retries. */
+static void *TexCreate(int w, int h, const uint32_t *argb, int store)
+{
+    static const D3DFORMAT fmts[4] = { D3DFMT_A8R8G8B8, D3DFMT_A1R5G5B5, D3DFMT_R5G6B5, D3DFMT_A4R4G4B4 };
+    LPDIRECT3DTEXTURE8 t = NULL;
+    D3DLOCKED_RECT lr;
+    if (store < 0 || store > 3) store = 0;
+    if (!s_dev || FAILED(s_dev->CreateTexture(w, h, 1, 0, fmts[store], 0, &t)) || !t) return NULL;
+    if (SUCCEEDED(t->LockRect(0, &lr, NULL, 0))) {
+        if (store == RTEX_8888) {
+            DWORD *dst = (DWORD *)lr.pBits;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++) dst[Swz(x, y, w, h)] = argb[y * w + x];
+        } else {
+            WORD *dst = (WORD *)lr.pBits;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++) {
+                    DWORD c = argb[y * w + x], v;
+                    if (store == RTEX_1555)
+                        v = ((c >> 31) << 15) | ((c >> 9) & 0x7C00) | ((c >> 6) & 0x03E0) | ((c >> 3) & 0x001F);
+                    else if (store == RTEX_565)
+                        v = ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F);
+                    else
+                        v = ((c >> 16) & 0xF000) | ((c >> 12) & 0x0F00) | ((c >> 8) & 0x00F0) | ((c >> 4) & 0x000F);
+                    dst[Swz(x, y, w, h)] = (WORD)v;
+                }
+        }
+        t->UnlockRect(0);
+    }
+    return t;
+}
+/* The GPU may still be drawing last frame with it: wait before freeing. */
+static void TexDestroy(void *t)
+{
+    if (!t) return;
+    ((LPDIRECT3DTEXTURE8)t)->BlockUntilNotBusy();
+    ((LPDIRECT3DTEXTURE8)t)->Release();
+}
+
+static DWORD BlendOf(int f, bool src)
+{
+    switch (f) {
+    case RB_ZERO: return D3DBLEND_ZERO;
+    case RB_ONE: return D3DBLEND_ONE;
+    case RB_OTHER: return src ? D3DBLEND_DESTCOLOR : D3DBLEND_SRCCOLOR;
+    case RB_INV_OTHER: return src ? D3DBLEND_INVDESTCOLOR : D3DBLEND_INVSRCCOLOR;
+    case RB_SRC_ALPHA: return D3DBLEND_SRCALPHA;
+    case RB_INV_SRC_ALPHA: return D3DBLEND_INVSRCALPHA;
+    case RB_DST_ALPHA: return D3DBLEND_DESTALPHA;
+    default: return D3DBLEND_INVDESTALPHA;
+    }
+}
+static DWORD ZFuncOf(int f)
+{
+    static const DWORD m[8] = { D3DCMP_NEVER, D3DCMP_LESS, D3DCMP_EQUAL, D3DCMP_LESSEQUAL,
+                                D3DCMP_GREATER, D3DCMP_NOTEQUAL, D3DCMP_GREATEREQUAL, D3DCMP_ALWAYS };
+    return m[f & 7];
+}
+
+/* Draw-call cost dominates on the Xbox (and far more in xemu, which emulates every
+ * push-buffer method): a frame has ~900 strips. Render states are cached so only
+ * changes reach D3D, and consecutive strips with the same state are drawn as one
+ * triangle list (order kept, which the sorted translucent list needs). */
+static DWORD s_rsVal[512], s_tssVal[64];
+static unsigned char s_rsOk[512], s_tssOk[64];
+static LPDIRECT3DTEXTURE8 s_curTex;
+static void StateCacheReset()
+{
+    memset(s_rsOk, 0, sizeof s_rsOk);
+    memset(s_tssOk, 0, sizeof s_tssOk);
+    s_curTex = (LPDIRECT3DTEXTURE8)(INT_PTR)-1;
+}
+static void RS(D3DRENDERSTATETYPE st, DWORD v)
+{
+    unsigned i = (unsigned)st;
+    if (i < 512) { if (s_rsOk[i] && s_rsVal[i] == v) return; s_rsOk[i] = 1; s_rsVal[i] = v; }
+    s_dev->SetRenderState(st, v);
+}
+static void TSS0(D3DTEXTURESTAGESTATETYPE st, DWORD v)
+{
+    unsigned i = (unsigned)st;
+    if (i < 64) { if (s_tssOk[i] && s_tssVal[i] == v) return; s_tssOk[i] = 1; s_tssVal[i] = v; }
+    s_dev->SetTextureStageState(0, st, v);
+}
+static bool SameState(const RStrip *a, const RStrip *b)
+{
+    return a->tex == b->tex && a->list == b->list &&
+           a->blend_src == b->blend_src && a->blend_dst == b->blend_dst && a->zfunc == b->zfunc &&
+           a->zwrite == b->zwrite && a->shading == b->shading && a->use_alpha == b->use_alpha &&
+           a->ignore_tex_alpha == b->ignore_tex_alpha && a->offset == b->offset && a->filter == b->filter &&
+           a->clamp_u == b->clamp_u && a->clamp_v == b->clamp_v && a->flip_u == b->flip_u && a->flip_v == b->flip_v &&
+           a->alpha_test == b->alpha_test && a->fog == b->fog && (!a->fog || a->fog_color == b->fog_color);
+}
+#define BATCH_VERTS 3000                    // a multiple of 3
+static RVertex s_batch[BATCH_VERTS];
+static void DrawBatch(const RFrame *f, int from, int to)
+{
+    if (to - from == 1) {                   // a lone strip: draw it as is
+        const RStrip *s = &f->s[from];
+        s_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, s->count - 2, &f->v[s->first], sizeof(RVertex));
+        return;
+    }
+    int n = 0;
+    for (int k = from; k < to; k++) {
+        const RVertex *v = &f->v[f->s[k].first];
+        for (int t = 0; t + 2 < f->s[k].count; t++) {
+            if (n + 3 > BATCH_VERTS) { s_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, n / 3, s_batch, sizeof(RVertex)); n = 0; }
+            s_batch[n++] = v[t]; s_batch[n++] = v[t + 1]; s_batch[n++] = v[t + 2];
+        }
+    }
+    if (n) s_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, n / 3, s_batch, sizeof(RVertex));
+}
+
+static void DrawFrame(const RFrame *f, bool present = true)
+{
+    s_dev->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, f->clear_color, 1.0f, 0);
+    s_dev->BeginScene();
+    StateCacheReset();
+    s_dev->SetVertexShader(RFVF);
+    RS(D3DRS_CULLMODE, D3DCULL_NONE);
+    RS(D3DRS_LIGHTING, FALSE);
+    RS(D3DRS_ZENABLE, D3DZB_TRUE);
+    RS(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    RS(D3DRS_TEXTUREFACTOR, 0xFFFFFFFF);
+    // PowerVR fog (sdk/render.c): the fog factor comes in the specular alpha of the
+    // pre-transformed vertices (255 = none), so table fog is off: D3D vertex fog.
+    RS(D3DRS_FOGTABLEMODE, D3DFOG_NONE);
+    s_dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    s_dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    for (int i = 0; i < f->ns; ) {
+        const RStrip *s = &f->s[i];
+        int j = i + 1;
+        while (j < f->ns && SameState(s, &f->s[j])) j++;
+        LPDIRECT3DTEXTURE8 t = (LPDIRECT3DTEXTURE8)s->tex;
+        bool trans = s->list == TA_TRANS;
+        RS(D3DRS_ZFUNC, ZFuncOf(s->zfunc));
+        RS(D3DRS_ZWRITEENABLE, s->zwrite ? TRUE : FALSE);
+        RS(D3DRS_ALPHABLENDENABLE, trans ? TRUE : FALSE);
+        if (trans) {
+            RS(D3DRS_SRCBLEND, BlendOf(s->blend_src, true));
+            RS(D3DRS_DESTBLEND, BlendOf(s->blend_dst, false));
+        }
+        RS(D3DRS_ALPHATESTENABLE, s->alpha_test ? TRUE : FALSE);
+        if (s->alpha_test) RS(D3DRS_ALPHAREF, s->alpha_test);
+        RS(D3DRS_SPECULARENABLE, s->offset ? TRUE : FALSE);
+        RS(D3DRS_FOGENABLE, s->fog ? TRUE : FALSE);
+        if (s->fog) RS(D3DRS_FOGCOLOR, 0xFF000000 | s->fog_color);
+        if (t != s_curTex) { s_dev->SetTexture(0, t); s_curTex = t; }
+        if (t) {
+            DWORD ca = D3DTA_TEXTURE, aa = s->ignore_tex_alpha ? D3DTA_TFACTOR : D3DTA_TEXTURE;
+            switch (s->shading) {
+            case RS_DECAL:
+                TSS0(D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+                TSS0(D3DTSS_COLORARG1, ca);
+                TSS0(D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+                TSS0(D3DTSS_ALPHAARG1, aa);
+                break;
+            case RS_MODULATE:
+                TSS0(D3DTSS_COLOROP, D3DTOP_MODULATE);
+                TSS0(D3DTSS_COLORARG1, ca);
+                TSS0(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+                TSS0(D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+                TSS0(D3DTSS_ALPHAARG1, aa);
+                break;
+            case RS_DECAL_ALPHA:
+                TSS0(D3DTSS_COLOROP, s->ignore_tex_alpha ? D3DTOP_SELECTARG1 : D3DTOP_BLENDTEXTUREALPHA);
+                TSS0(D3DTSS_COLORARG1, ca);
+                TSS0(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+                TSS0(D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+                TSS0(D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+                break;
+            default:   // modulate alpha
+                TSS0(D3DTSS_COLOROP, D3DTOP_MODULATE);
+                TSS0(D3DTSS_COLORARG1, ca);
+                TSS0(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+                TSS0(D3DTSS_ALPHAOP, s->ignore_tex_alpha ? D3DTOP_SELECTARG1 : D3DTOP_MODULATE);
+                TSS0(D3DTSS_ALPHAARG1, s->ignore_tex_alpha ? D3DTA_DIFFUSE : D3DTA_TEXTURE);
+                TSS0(D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+                break;
+            }
+            TSS0(D3DTSS_ADDRESSU, s->clamp_u ? D3DTADDRESS_CLAMP : s->flip_u ? D3DTADDRESS_MIRROR : D3DTADDRESS_WRAP);
+            TSS0(D3DTSS_ADDRESSV, s->clamp_v ? D3DTADDRESS_CLAMP : s->flip_v ? D3DTADDRESS_MIRROR : D3DTADDRESS_WRAP);
+            DWORD filt = s->filter ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+            TSS0(D3DTSS_MINFILTER, filt);
+            TSS0(D3DTSS_MAGFILTER, filt);
+            TSS0(D3DTSS_MIPFILTER, D3DTEXF_NONE);
+        } else {
+            TSS0(D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+            TSS0(D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+            TSS0(D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+            TSS0(D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+        }
+        DrawBatch(f, i, j);
+        i = j;
+    }
+    s_dev->EndScene();
+    if (present) s_dev->Present(NULL, NULL, NULL, NULL);
+}
+
+/* Each guest frame (STARTRENDER): draw what the game sent, then start a new list.
+ * Until the game draws something, the status screen shows what it is doing. */
+static void Status()
+{
+    char num[12];
+    const TaFrame *ta = ta_frame();
+    strcpy(s_status[0], "FRAMES "); Dec(num, s_frames); strcat(s_status[0], num);
+    strcat(s_status[0], " VBLANKS "); Dec(num, s_vblanks); strcat(s_status[0], num);
+    {
+        MEMORYSTATUS ms;
+        GlobalMemoryStatus(&ms);
+        strcat(s_status[0], " FREE "); Dec(num, (unsigned long)(ms.dwAvailPhys >> 10)); strcat(s_status[0], num); strcat(s_status[0], "K");
+    }
+    strcpy(s_status[1], "FILES "); Dec(num, s_opens); strcat(s_status[1], num);
+    strcat(s_status[1], " "); strncat(s_status[1], s_lastFile, 30);
+    if (s_openFails) { strcat(s_status[1], " FAIL "); strncat(s_status[1], s_lastFail, 20); }
+    if (s_shortReads) {
+        strcat(s_status[1], " BADREAD "); Dec(num, s_shortReads); strcat(s_status[1], num);
+        strcat(s_status[1], " ERR "); Dec(num, s_lastReadErr); strcat(s_status[1], num);
+        strcat(s_status[1], " "); Dec(num, s_lastShortGot); strcat(s_status[1], num);
+        strcat(s_status[1], "/"); Dec(num, s_lastShortWant); strcat(s_status[1], num);
+    }
+    strcpy(s_status[2], "TA BLOCKS "); Dec(num, ta->blocks); strcat(s_status[2], num);
+    strcat(s_status[2], " STRIPS "); Dec(num, (unsigned long)ta->nstrips); strcat(s_status[2], num);
+    strcat(s_status[2], " VERTS "); Dec(num, (unsigned long)ta->nverts); strcat(s_status[2], num);
+    {   // the game's on-screen message buffer (CRI and game errors are printed from here)
+        const char *msg = (const char *)SH4_RAMP(0x8C1A5924u);
+        int n = 0;
+        strcpy(s_status[3], "MSG ");
+        while (n < 40 && msg[n] >= 0x20 && msg[n] < 0x7F) n++;
+        strncat(s_status[3], msg, n);
+    }
+}
+/* Render to texture (sdk/render.h): draw into the back buffer without showing it,
+ * then copy the clip rectangle into emulated VRAM in the game's format. */
+static uint32_t s_rttPix[640 * 480];
+static void RenderToTexture(const RFrame *f, int w, int h)
+{
+    LPDIRECT3DSURFACE8 bb = NULL;
+    D3DLOCKED_RECT lr;
+    DrawFrame(f, false);
+    s_dev->BlockUntilIdle();
+    if (FAILED(s_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || !bb) return;
+    if (SUCCEEDED(bb->LockRect(&lr, NULL, D3DLOCK_READONLY))) {
+        for (int y = 0; y < h; y++) memcpy(&s_rttPix[y * w], (const BYTE *)lr.pBits + y * lr.Pitch, (size_t)w * 4);
+        bb->UnlockRect();
+        render_rtt_store(s_rttPix, w, w, h);
+    }
+    bb->Release();
+}
+static volatile unsigned long s_emptyRun;   // frames in a row with nothing drawn (FreezeThread)
+static void OnRender(void)
+{
+    s_frames++;
+    if (s_dev) {
+        const RFrame *f = render_build(ta_frame());
+        int rw, rh;
+        if (render_rtt(&rw, &rh)) RenderToTexture(f, rw, rh);
+        else if (f->ns) { s_gameShown = true; s_emptyRun = 0; DrawFrame(f); }
+        else if (s_gameShown) s_emptyRun++;     // rendering, but nothing in the frame
+        else if (!s_gameShown && s_frames % 30 == 0) { Status(); DrawScreen(); }
+    }
+    ta_frame_reset();
+}
+
+/* Fibers for Shinobi's guest threads (sdk/thread.c). The running fiber is tracked
+ * here rather than read with GetCurrentFiber(), which reads thread-local storage
+ * that the Xbox runtime cannot initialise the way modern MSVC expects. */
+static LPVOID s_mainFiber, s_curFiber;
+struct FiberStart { void (*fn)(void *); void *arg; };
+static VOID WINAPI FiberMain(LPVOID p)
+{
+    FiberStart *fs = (FiberStart *)p;
+    fs->fn(fs->arg);
+    for (;;) Sleep(1000);              /* guest threads never return; thread.c reports it */
+}
+static void FibersInit()
+{
+    if (!s_mainFiber) s_curFiber = s_mainFiber = ConvertThreadToFiber(NULL);
+}
+extern "C" plat_fiber plat_fiber_self(void)
+{
+    FibersInit();
+    return s_curFiber;
+}
+extern "C" void sh4_report(const char *what, uint32_t a, uint32_t b);
+static unsigned long s_fibers;          // live fibers (freeze/stop screens)
+extern "C" plat_fiber plat_fiber_create(void (*fn)(void *), void *arg)
+{
+    FiberStart *fs = new FiberStart;
+    fs->fn = fn; fs->arg = arg;
+    FibersInit();
+    LPVOID f = CreateFiber(256 * 1024, FiberMain, fs);
+    if (!f) {                           // memory is short: give back cached textures (they reload on demand)
+        render_trim(8ul << 20);
+        f = CreateFiber(256 * 1024, FiberMain, fs);
+    }
+    if (!f) {
+        MEMORYSTATUS ms;
+        GlobalMemoryStatus(&ms);
+        sh4_report("fiber: CreateFiber failed, free KB / live fibers", (uint32_t)(ms.dwAvailPhys >> 10), s_fibers);
+    }
+    s_fibers++;
+    return f;
+}
+// A guest task or thread set up again in the same buffer gets a new fiber; the old one
+// is never resumed, so its stack is given back (each is 256 KB of a 64 MB console).
+extern "C" void plat_fiber_delete(plat_fiber f)
+{
+    if (!f || f == s_curFiber || f == s_mainFiber) return;
+    DeleteFiber(f);
+    s_fibers--;
+}
+extern "C" void plat_fiber_switch(plat_fiber to)
+{
+    s_curFiber = to;
+    SwitchToFiber(to);
+}
+
+extern "C" void plat_wait_vblank(void)
+{
+    s_vblankWaits++;
+    if (s_dev) s_dev->BlockUntilVerticalBlank();
+}
+
+// Disc files: the extracted disc lives in D:\data\disc (Media\data\disc in the repo).
+static HANDLE s_files[64];
+static void DiscPath(const char *path, char *full, size_t max)
+{
+    full[0] = 0;
+    strncat(full, "D:\\data\\disc\\", max - 1);
+    strncat(full, path, max - strlen(full) - 1);
+    size_t n = strlen(full);
+    if (n && full[n - 1] == '\\') full[n - 1] = 0;
+}
+// Xbox replacement files (D:\data\xbox, same layout as the disc; D:\data\xbox\en first
+// when the text is English): the English font, the Duke controller and Memory Unit icons
+// (README §7.1, §7.2). Textures inside PVM archives are spliced in by sdk/gdfs.c.
+// The replacement files are listed once at boot (a handful), so the many lookups the
+// PVM splice makes (one per texture in each archive) don't each hit the DVD.
+#define MAX_OVR 64
+static char s_ovr[MAX_OVR][96];         // "EN\COMMON\M_FONT.PVR", "COMMON\PAD.PVR" (upper case)
+static int  s_novr = -1;
+static void OvrScan(const char *dir, const char *rel)
+{
+    char pat[300];
+    WIN32_FIND_DATAA fd;
+    strcpy(pat, dir); strcat(pat, "*");
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        char sub[300], subrel[200];
+        if (fd.cFileName[0] == '.') continue;
+        if (strlen(rel) + strlen(fd.cFileName) + 2 >= sizeof subrel) continue;
+        strcpy(subrel, rel); strcat(subrel, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            strcpy(sub, dir); strcat(sub, fd.cFileName); strcat(sub, "\\");
+            strcat(subrel, "\\");
+            OvrScan(sub, subrel);
+        } else if (s_novr < MAX_OVR && strlen(subrel) < sizeof s_ovr[0]) {
+            for (char *q = subrel; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+            strcpy(s_ovr[s_novr++], subrel);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+static bool OvrHas(const char *rel)
+{
+    if (s_novr < 0) { s_novr = 0; OvrScan("D:\\data\\xbox\\", ""); }
+    for (int i = 0; i < s_novr; i++) if (!_stricmp(s_ovr[i], rel)) return true;
+    return false;
+}
+static HANDLE OpenOverride(const char *path)
+{
+    char full[512];
+    HANDLE f = INVALID_HANDLE_VALUE;
+    for (int pass = plat_language_english() ? 0 : 1; pass < 2 && f == INVALID_HANDLE_VALUE; pass++) {
+        char rel[200];
+        rel[0] = 0;
+        if (pass == 0) strcpy(rel, "EN\\");
+        strncat(rel, path, sizeof(rel) - strlen(rel) - 1);
+        if (!OvrHas(rel)) continue;
+        full[0] = 0;
+        strncat(full, pass == 0 ? "D:\\data\\xbox\\en\\" : "D:\\data\\xbox\\", sizeof(full) - 1);
+        strncat(full, path, sizeof(full) - strlen(full) - 1);
+        f = CreateFileA(full, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    }
+    return f;
+}
+extern "C" int plat_file_open_override(const char *path)
+{
+    int h;
+    for (h = 0; h < 64 && s_files[h]; h++) {}
+    if (h == 64) return -1;
+    HANDLE f = OpenOverride(path);
+    if (f == INVALID_HANDLE_VALUE) return -1;
+    s_files[h] = f;
+    return h;
+}
+extern "C" int plat_file_open(const char *path)
+{
+    char full[512];
+    int h;
+    for (h = 0; h < 64 && s_files[h]; h++) {}
+    if (h == 64) { s_openFails++; strncpy(s_lastFail, "(NO FREE HANDLE)", sizeof s_lastFail - 1); return -1; }
+    HANDLE f = OpenOverride(path);
+    if (f == INVALID_HANDLE_VALUE) {
+        DiscPath(path, full, sizeof(full));
+        f = CreateFileA(full, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    }
+    if (f == INVALID_HANDLE_VALUE) { s_openFails++; strncpy(s_lastFail, path, sizeof s_lastFail - 1); return -1; }
+    s_files[h] = f;
+    s_opens++;
+    strncpy(s_lastFile, path, sizeof s_lastFile - 1);
+    return h;
+}
+extern "C" long plat_file_size(int h) { return (long)GetFileSize(s_files[h], NULL); }
+extern "C" long plat_file_read(int h, long offset, void *dst, long n)
+{
+    DWORD got = 0;
+    if (h < 0 || h >= 64 || !s_files[h]) return 0;
+    if (SetFilePointer(s_files[h], offset, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER) {
+        s_shortReads++; s_lastReadErr = GetLastError(); s_lastShortWant = (unsigned long)n; s_lastShortGot = 0;
+        return 0;
+    }
+    BOOL ok = ReadFile(s_files[h], dst, (DWORD)n, &got, NULL);
+    if (!ok || (long)got < n) {
+        // short reads are normal at the end of a file; count only real failures and
+        // reads that stop before the file's end
+        DWORD size = GetFileSize(s_files[h], NULL);
+        if (!ok || (DWORD)offset + got < size) {
+            s_shortReads++; s_lastReadErr = ok ? 0 : GetLastError();
+            s_lastShortWant = (unsigned long)n; s_lastShortGot = got;
+        }
+    }
+    return (long)got;
+}
+extern "C" void plat_file_close(int h)
+{
+    if (h >= 0 && h < 64 && s_files[h]) { CloseHandle(s_files[h]); s_files[h] = NULL; }
+}
+extern "C" int plat_dir_exists(const char *path)
+{
+    char full[512];
+    DiscPath(path, full, sizeof(full));
+    DWORD a = GetFileAttributesA(full);
+    return a != 0xFFFFFFFF && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// Local time as seconds since 1950-01-01, the Dreamcast RTC format.
+extern "C" unsigned long plat_rtc_seconds(void)
+{
+    FILETIME utc, local;
+    GetSystemTimeAsFileTime(&utc);
+    FileTimeToLocalFileTime(&utc, &local);
+    ULARGE_INTEGER t;
+    t.LowPart = local.dwLowDateTime;
+    t.HighPart = local.dwHighDateTime;
+    // FILETIME counts 100 ns since 1601-01-01; 1601 -> 1950 is 127469 days.
+    return (unsigned long)(t.QuadPart / 10000000ull - 127469ull * 86400ull);
+}
+
+static void OnFault(const char *what, uint32_t a, uint32_t b)
+{
+    char ha[9], hb[9], hpr[9], hsp[9], tail[64];
+    Hex8(ha, a); Hex8(hb, b); Hex8(hpr, g_ctx.pr); Hex8(hsp, g_ctx.r[15]);
+    tail[0] = 0;
+    strcat(tail, " "); strcat(tail, ha); strcat(tail, " "); strcat(tail, hb);
+    strcat(tail, " (PR "); strcat(tail, hpr); strcat(tail, ", r15 "); strcat(tail, hsp); strcat(tail, ")");
+    s_bg = 0xFF501010;
+    Log("stopped: ", what, tail);
+#if defined(SH4_CALLSTACK)
+    {   // guest call chain, innermost last (Debug builds)
+        char line[80], h[9];
+        int first = g_callstack_depth > 8 ? g_callstack_depth - 8 : 0;
+        line[0] = 0;
+        strcat(line, "CALLS:");
+        for (int i = first; i < g_callstack_depth && i < SH4_CALLSTACK_MAX; i++) {
+            Hex8(h, g_callstack[i]); strcat(line, " "); strcat(line, h);
+        }
+        ScreenLine(line);
+    }
+#endif
+    for (int i = 0; i < 16; i += 2) {
+        char line[80], h[9];
+        line[0] = 0;
+        for (int k = 0; k < 2; k++) {
+            char reg[8] = "R";
+            int n = i + k;
+            if (n >= 10) { reg[1] = '1'; reg[2] = (char)('0' + n - 10); reg[3] = 0; }
+            else { reg[1] = (char)('0' + n); reg[2] = ' '; reg[3] = 0; }
+            Hex8(h, g_ctx.r[n]);
+            strcat(line, reg); strcat(line, " "); strcat(line, h); strcat(line, "  ");
+        }
+        ScreenLine(line);
+    }
+    Halt();
+}
+
+
+/* ---- saves (README §5.6.2) --------------------------------------------------------
+ * The emulated VMU's image and the play-log record are files in one Xbox save game
+ * ("Save Data"), on the hard disk (U:) by default or on a memory unit chosen at boot.
+ * They show up in the dashboard's memory manager under the game. */
+static char  s_saveRoot = 'U';             // drive: U = hard disk, or a mounted memory unit
+static char  s_saveDir[MAX_PATH];
+static bool  s_saveOpen, s_saveFailed;
+static char  s_saveWhere[40] = "HARD DISK";
+static bool SaveOpen()
+{
+    if (s_saveOpen) return true;
+    if (s_saveFailed) return false;
+    char root[4] = { s_saveRoot, ':', '\\', 0 };
+    if (XCreateSaveGame(root, L"Save Data", OPEN_ALWAYS, 0, s_saveDir, MAX_PATH) != ERROR_SUCCESS) {
+        if (s_saveRoot != 'U') {           // memory unit full or gone: fall back to the hard disk
+            s_saveRoot = 'U'; strcpy(s_saveWhere, "HARD DISK");
+            root[0] = 'U';
+            if (XCreateSaveGame(root, L"Save Data", OPEN_ALWAYS, 0, s_saveDir, MAX_PATH) == ERROR_SUCCESS) { s_saveOpen = true; return true; }
+        }
+        s_saveFailed = true;
+        Log("saves: could not open the save game on ", s_saveWhere);
+        return false;
+    }
+    s_saveOpen = true;
+    return true;
+}
+static void SavePath(char *out, const char *name)
+{
+    out[0] = 0;
+    strncat(out, s_saveDir, MAX_PATH - 1);
+    strncat(out, name, MAX_PATH - 1 - strlen(out));
+}
+extern "C" int plat_save_on_mu(void) { return s_saveRoot != 'U'; }
+// Text language (README §7.2): Japanese when the console is set to Japanese, English otherwise.
+extern "C" int plat_language_english(void) { return XGetLanguage() != XC_LANGUAGE_JAPANESE; }
+extern "C" long plat_save_load(const char *name, void *buf, long size)
+{
+    char p[MAX_PATH];
+    if (!SaveOpen()) return -1;
+    SavePath(p, name);
+    HANDLE f = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return -1;
+    DWORD got = 0;
+    BOOL ok = ReadFile(f, buf, (DWORD)size, &got, NULL);
+    CloseHandle(f);
+    return ok ? (long)got : -1;
+}
+extern "C" void plat_save_store(const char *name, const void *buf, long size)
+{
+    char p[MAX_PATH];
+    if (!SaveOpen()) return;
+    SavePath(p, name);
+    HANDLE f = CreateFileA(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD wr = 0;
+    WriteFile(f, buf, (DWORD)size, &wr, NULL);
+    FlushFileBuffers(f);
+    CloseHandle(f);
+}
+/* If a memory unit is plugged in at boot, offer it (A = hard disk, B = memory unit);
+ * the hard disk is the default and is taken after 5 seconds. */
+static void SaveSelect()
+{
+    DWORD mus = XGetDevices(XDEVICE_TYPE_MEMORY_UNIT), t0 = GetTickCount();
+    while (!mus && GetTickCount() - t0 < 1000) { Sleep(50); mus = XGetDevices(XDEVICE_TYPE_MEMORY_UNIT); }   // enumeration takes a moment
+    if (!mus) return;
+    DWORD port = 0, slot = XDEVICE_TOP_SLOT;
+    for (DWORD i = 0; i < 4; i++) {
+        if (mus & (1u << i))         { port = i; slot = XDEVICE_TOP_SLOT; break; }
+        if (mus & (1u << (i + 16)))  { port = i; slot = XDEVICE_BOTTOM_SLOT; break; }
+    }
+    char line[64];
+    strcpy(line, "MEMORY UNIT IN CONTROLLER ");
+    { char d[2] = { (char)('1' + port), 0 }; strcat(line, d); }
+    strcat(line, slot == XDEVICE_TOP_SLOT ? " (TOP SLOT)" : " (BOTTOM SLOT)");
+    Log("SAVE TO:");
+    Log("  A = HARD DISK (DEFAULT)");
+    Log("  B = ", line);
+    DrawScreen();
+    DWORD start = GetTickCount();
+    bool mu = false;
+    while (GetTickCount() - start < 5000) {
+        PadsUpdate();
+        bool a = false, b = false;
+        for (int i = 0; i < 4; i++) {
+            XINPUT_STATE st;
+            if (!s_pads[i] || XInputGetState(s_pads[i], &st) != ERROR_SUCCESS) continue;
+            if (st.Gamepad.bAnalogButtons[XINPUT_GAMEPAD_A] > 30) a = true;
+            if (st.Gamepad.bAnalogButtons[XINPUT_GAMEPAD_B] > 30) b = true;
+        }
+        if (a) break;
+        if (b) { mu = true; break; }
+        Sleep(30);
+    }
+    if (mu) {
+        CHAR drive = 0;
+        if (XMountMU(port, slot, &drive) == ERROR_SUCCESS && drive) {
+            s_saveRoot = drive;
+            strcpy(s_saveWhere, line);
+        } else Log("saves: memory unit could not be mounted, using the hard disk");
+    }
+    Log("saves: ", s_saveWhere);
+}
+
+/* ---- freeze report --------------------------------------------------------------
+ * If the game stops starting renders for 3 s while vblanks keep coming, this thread
+ * samples what the guest is doing, shows it on the status screen and writes it to
+ * D:\freeze.txt (or E:\), so a hang can be located without a debugger. Counters
+ * that still move (pad reads, vblank waits, TA blocks) tell a busy loop from a stop. */
+static char  s_freeze[2048];
+static int   s_freezeLen;
+static void FzAdd(const char *a, const char *b = "", const char *c = "")
+{
+    const char *p[3] = { a, b, c };
+    for (int k = 0; k < 3; k++)
+        for (const char *q = p[k]; *q && s_freezeLen < (int)sizeof s_freeze - 3; q++) s_freeze[s_freezeLen++] = *q;
+}
+static void FzLine(const char *a, const char *b = "", const char *c = "")
+{
+    char line[80];
+    line[0] = 0; strncat(line, a, 79); strncat(line, b, 79 - strlen(line)); strncat(line, c, 79 - strlen(line));
+    ScreenLine(line);
+    FzAdd(a, b, c); FzAdd("\r\n");
+}
+static void FzHex(const char *label, uint32_t v)
+{
+    char h[9]; Hex8(h, v); FzLine(label, h);
+}
+static DWORD WINAPI FreezeThread(LPVOID)
+{
+    unsigned long lastFrames = s_frames, still = 0;
+    for (;;) {
+        Sleep(500);
+        // A black screen with the game still running (frames with nothing in them for 8 s,
+        // e.g. stuck waiting in a scene that draws nothing) is reported the same way.
+        bool empty = s_emptyRun > 8 * 60;
+        if (!empty && (s_frames != lastFrames || !s_frames)) { lastFrames = s_frames; still = 0; continue; }
+        if (!empty && ++still < 6) continue;
+        // frozen for 3 s: sample the guest
+        unsigned long pad0 = s_padReads, vbw0 = s_vblankWaits, vb0 = s_vblanks, ta0 = ta_frame()->blocks;
+        uint32_t pcs[6];
+        for (int i = 0; i < 6; i++) { pcs[i] = g_ctx.pr; Sleep(100); }
+        char num[12], h[9];
+        s_freezeLen = 0;
+        s_bg = 0xFF503010;
+        s_gameShown = false;
+        s_nlines = 0;                       // a screen of its own: 18 white rows above the 4 status rows
+        FzLine(empty ? "BLACK: empty frames for 8 s" : "FROZEN: no render for 3 s");
+        {
+            char line[80];
+            Dec(num, s_frames); strcpy(line, "frames "); strcat(line, num);
+            Dec(num, s_vblanks - vb0); strcat(line, " vbl/0.6s "); strcat(line, num);
+            Dec(num, s_vblankWaits - vbw0); strcat(line, " waits "); strcat(line, num);
+            FzLine(line);
+            Dec(num, s_padReads - pad0); strcpy(line, "pads "); strcat(line, num);
+            Dec(num, ta_frame()->blocks - ta0); strcat(line, " TA "); strcat(line, num);
+            Dec(num, s_sndUnderruns); strcat(line, " underruns "); strcat(line, num);
+            FzLine(line);
+        }
+        {
+            char line[80]; line[0] = 0;
+            strcat(line, "PR");
+            for (int i = 0; i < 4; i++) { Hex8(h, pcs[i]); strcat(line, " "); strcat(line, h); }   // one row
+            FzLine(line);
+        }
+        FzHex("thread ", RD32(0x8C0F2C58u) ? RD32(RD32(0x8C0F2C58u)) : 0);
+#if defined(SH4_CALLSTACK)
+        for (int pass = 0; pass < 2; pass++) {   // snapshots of the guest call chain
+            char line[80];
+            int d = g_callstack_depth, first = d > 5 ? d - 5 : 0;
+            Dec(num, (unsigned long)d);
+            strcpy(line, "CALLS("); strcat(line, num); strcat(line, "):");
+            for (int i = first; i < d && i < SH4_CALLSTACK_MAX; i++) { Hex8(h, g_callstack[i]); strcat(line, " "); strcat(line, h); }
+            FzLine(line);
+            Sleep(150);
+        }
+#endif
+        for (int i = 0; i < 16; i += 3) {       // 3 per row: fits the 45-column screen
+            char line[80]; line[0] = 0;
+            for (int k = 0; k < 3 && i + k < 16; k++) {
+                Dec(num, (unsigned long)(i + k)); strcat(line, "R"); strcat(line, num); strcat(line, "=");
+                Hex8(h, g_ctx.r[i + k]); strcat(line, h); strcat(line, " ");
+            }
+            FzLine(line);
+        }
+        {   // KAMUI2 request queues (8C16FE40) polled by 8C028E4C while a load is pending
+            char line[80];
+            const uint32_t q = 0x8C16FE40u;
+            strcpy(line, "REQ "); Hex8(h, RD32(0x8C10CEC8u)); strcat(line, h);
+            strcat(line, " SVC7 "); Hex8(h, RD32(0x8C10D314u + 56)); strcat(line, h);
+            strcat(line, " "); Hex8(h, RD32(0x8C10D314u + 60)); strcat(line, h);
+            FzLine(line);
+            strcpy(line, "Q");
+            for (int k = 0; k < 6; k++) {
+                static const uint32_t off[6] = { 0x2E, 0x30, 0x34, 0x36, 0x3A, 0x3C };
+                Dec(num, (unsigned long)(RD16(q + off[k]) & 0xFFFF)); strcat(line, " "); strcat(line, num);
+            }
+            FzLine(line);
+        }
+        {   // the transfers KAMUI2's queue is waiting on, the interrupt state, event counts
+            char line[80];
+            const uint32_t q = 0x8C16FE40u;
+            for (int k = 0; k < 2; k++) {
+                uint32_t e = RD32(q + 24u + 4u * (uint32_t)k);
+                strcpy(line, k ? "C2 " : "PV "); Hex8(h, e); strcat(line, h);
+                if (SH4_IS_RAM(e)) {
+                    strcat(line, " T"); Dec(num, RD32(e + 8)); strcat(line, num);
+                    strcat(line, " W"); Hex8(h, (RD16(e + 28) & 0xFFFF) | (RD16(e + 30) << 16)); strcat(line, h);
+                    strcat(line, " N"); Dec(num, RD32(e + 48)); strcat(line, num);
+                }
+                FzLine(line);
+            }
+            strcpy(line, "IST "); Hex8(h, RD32(0xA05F6900u)); strcat(line, h);
+            strcat(line, " M6 "); Hex8(h, RD32(0xA05F6930u)); strcat(line, h);
+            strcat(line, " SR "); Hex8(h, sh4_get_sr(&g_ctx)); strcat(line, h);
+            FzLine(line);
+            strcpy(line, "LK "); Dec(num, RD32(q + 8u)); strcat(line, num);     // queue lock count
+            for (int k = 0; k < 3; k++) { strcat(line, " "); Hex8(h, RD32(q + 32u + 4u * (uint32_t)k)); strcat(line, h); }   // in flight per queue
+            FzLine(line);
+            strcpy(line, "EV19 "); Dec(num, g_holly_count[19]); strcat(line, num);
+            strcat(line, " 11 "); Dec(num, g_holly_count[11]); strcat(line, num);
+            strcat(line, " 6 "); Dec(num, g_holly_count[6]); strcat(line, num);
+            strcat(line, " 12 "); Dec(num, g_holly_count[12]); strcat(line, num);
+            FzLine(line);
+        }
+        Status();
+        for (int i = 0; i < 4; i++) { FzAdd(s_status[i]); FzAdd("\r\n"); }   // on screen as the green rows
+        {
+            static const char *paths[2] = { "D:\\freeze.txt", "E:\\freeze.txt" };
+            for (int i = 0; i < 2; i++) {
+                HANDLE f = CreateFileA(paths[i], GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                if (f == INVALID_HANDLE_VALUE) continue;
+                DWORD wr = 0; WriteFile(f, s_freeze, (DWORD)s_freezeLen, &wr, NULL); CloseHandle(f);
+                ScreenLine(i ? "written to E:\\freeze.txt" : "written to D:\\freeze.txt");
+                break;
+            }
+        }
+        DrawScreen();                       // the game isn't drawing: safe to use the device here
+        if (empty) {                        // it presents nothing while its frames are empty
+            while (s_emptyRun) { Sleep(1000); if (s_emptyRun) DrawScreen(); }
+            lastFrames = s_frames; still = 0;
+            continue;
+        }
+        while (s_frames == lastFrames) { Sleep(1000); DrawScreen(); }
+        lastFrames = s_frames; still = 0;   // it came back: keep watching
+    }
+}
+
+void __cdecl main()
+{
+    InitVideo();
+    if (s_dev) s_dev->SetVerticalBlankCallback(OnVBlank);
+    sh4_set_clock(ClockUs);
+    PadsInit();
+    SaveSelect();
+    SoundInit();
+    {
+        static const RTexHooks hooks = { TexCreate, TexDestroy };
+        render_init(&hooks);
+        render_set_tex_budget(10ul << 20);  // what's left on a 64 MB console; failures still evict and retry
+    }
+    sh4_set_render_hook(OnRender);
+    Log("CCSTNVDXbox - recompiled code test");
+    HANDLE f = CreateFileA("D:\\data\\disc\\1ST_READ.BIN", GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) { s_bg = 0xFF501010; Log("D:\\data\\disc\\1ST_READ.BIN not found"); Halt(); }
+    DWORD size = GetFileSize(f, NULL), got = 0;
+    void *image = HeapAlloc(GetProcessHeap(), 0, size);
+    if (!image || !ReadFile(f, image, size, &got, NULL) || got != size) { Log("could not read 1ST_READ.BIN"); Halt(); }
+    CloseHandle(f);
+
+    if (sh4_init(image, (uint32_t)size, 0x8C010000u) != 0) { Log("out of memory"); Halt(); }
+    HeapFree(GetProcessHeap(), 0, image);
+    sh4_set_fault_hook(OnFault);
+    sdk_init();
+    {
+        HANDLE t = CreateThread(NULL, 0, FreezeThread, NULL, 0, NULL);
+        if (t) CloseHandle(t);
+    }
+
+    char hs[9];
+    Hex8(hs, size);
+    Log("loaded 0x", hs, " bytes, starting at 8C010000");
+    f_8C010000(&g_ctx);
+    s_bg = 0xFF104010;
+    Log("entry point returned");
+    Halt();
+}

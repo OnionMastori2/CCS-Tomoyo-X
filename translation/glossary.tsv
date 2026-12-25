@@ -1,0 +1,17 @@
+japanese	english	notes
+メモリーカード	hard disk / memory unit	Save storage. Hard disk is the default device; memory units are offered alongside it. Say "hard disk" when the line means the default save, "memory unit" only when the player has picked one. README §5.6, §7.1.
+ビジュアルメモリ	memory unit	VMU. Where the line is only about the VMU mini-games (VMS_GAME), the feature is removed and the string goes unused (README §2).
+ポートＡ	controller port 1	Dreamcast ports A–D become Xbox controller ports 1–4.
+ポートＢ	controller port 2
+ポートＡのかくちょうソケット１	memory unit slot A of the controller in port 1	Only where an MU is really meant. Save prompts that mean "the save device" say "hard disk" or the chosen device.
+かくちょうソケット	memory unit slot	Expansion socket.
+ソケット	memory unit slot
+コントローラ	controller
+コントローラがぬけました	The controller has been disconnected. Please reconnect it.	Standard Xbox wording for controller removal.
+ブロック	blocks	The Xbox also measures save space in blocks (16 KB each). Recompute the numbers for the Xbox save size.
+Ａボタン	A button	Dreamcast A and Duke A sit in the same position (bottom of the cluster).
+Ｂボタン	B button
+Ｘボタン	X button
+Ｙボタン	Y button
+スタートボタン	START button
+インターネット	online	Online features are stubbed (README §5.7).

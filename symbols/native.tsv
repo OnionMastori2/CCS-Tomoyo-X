@@ -1,0 +1,56 @@
+address	native	notes
+8C02DA80	n_kmSetBorderColor	KAMUI2 kmSetBorderColor(color): writes PVR VO_BORDER_COL (reg 0x40) via 8C0353E0; returns 0. Xbox has no border area: no-op.
+8C036340	n_sy_wait_vblank	Shinobi: polls SPG_STATUS (0x10C) bit 0x2000 with a TMU0 timeout of 0x3D09 ticks; returns 0. Native: platform vblank wait.
+8C0476CC	n_sy_hw_init_regs	Shinobi: zeroes INTC IPRA-IPRC and SCIF, then writes a {reg,value} table at 8C0EA7A8 (system-bus/G2/PVR DMA, interrupt masks, Maple). All Dreamcast hardware: no-op.
+8C046C30	n_sy_cache_invalidate	Shinobi: masks interrupts, jumps into its own code through the uncached P2 mirror and zeroes the operand-cache address array (invalidate). No SH-4 cache: no-op.
+8C0463EC	n_sy_cache_config	Shinobi: sets CCR bits (cache mode) around sy_cache_invalidate. No SH-4 cache: no-op.
+8C048C10	n_sy_mmu_map	Shinobi: install a UTLB mapping (r4 virtual, r5 physical, r6 page size code 1=1KB 2=4KB 3=64KB 4=1MB); returns the entry index. Used with MMUCR.AT on to map store queues onto RAM / TA FIFO / YUV. Native: recorded in the runtime for sh4_pref.
+8C041E58	n_sy_modem_detect	Shinobi: reads the modem ID over the G2 bus (A0600000/A0600004), records type/region when the ID is 0x10, returns -1 on failure. Xbox: no Dreamcast modem (online features stubbed, README 5.7): returns -1.
+8C045084	n_sy_cable_detect	Shinobi: reads AICA reg 0x2C00 over G2, bits 8-9 = AV cable (0 VGA, 2 RGB, 3 composite). Native: VGA, so the game picks 640x480 progressive (the Xbox renderer outputs 480p/480i itself).
+8C044A5C	n_sy_rtc_read	Shinobi: reads the AICA RTC (two 16-bit halves at A0710000/A0710004 over G2) into *r4 as seconds since 1950-01-01; returns 0 (-1 on failure). Native: platform local time.
+8C03A318	n_gdfs_init	Shinobi gdFs init body (driver table 8C0E957C, drive init); reached from sbInitSystem via 8C03875E. Native file system on the extracted disc.
+8C03A3EC	n_gdFsOpen	gdFsOpen(fname, dir) through driver slot +64
+8C039AF4	n_gdFsClose	gdFsClose(gdfs): stops a busy transfer (status 2-4), clears the open flag
+8C03A394	n_gdfs_change_dir	change directory (name, 0) through driver slot +36; gdFsChangeDir (8C039ADC) jumps here
+8C03A3D6	n_gdfs_size_by_name	file size by name (fname, &size) through driver slot +48; 0 on success
+8C039B2C	n_gdFsGetFileSize	gdFsGetFileSize(gdfs, &bytes): handle +12
+8C039B46	n_gdFsGetFileSctSize	gdFsGetFileSctSize(gdfs, &sectors): handle +16
+8C039B7A	n_gdFsSeek	gdFsSeek(gdfs, sectors, origin)
+8C039BC6	n_gdFsTell	gdFsTell(gdfs): handle +20
+8C039C1E	n_gdFsRead	gdFsRead(gdfs, nsct, buf): synchronous
+8C039D84	n_gdFsReqRd32	gdFsReqRd32(gdfs, nsct, buf): asynchronous; completes at once
+8C03A0A4	n_gdFsGetStat	gdFsGetStat(gdfs): handle +80, -10 for a bad handle
+8C03A0BC	n_gdfs_get_num_tr	sectors transferred: handle +24 while open
+8C03A0D2	n_gdfs_stop_tr	stop transfer
+8C032960	n_km_wait_vblank	KAMUI2: polls SPG_STATUS (0x10C) for vblank with a TMU0 timeout of 0x3D09 ticks (same pattern as sy_wait_vblank); returns 0. Native: platform vblank wait.
+8C085BF4	n_crt_movstr	block copy r0 bytes r2->r1 (even word count entry)
+8C085C00	n_crt_movstr_odd	block copy r0 bytes r2->r1 (odd word count entry)
+8C04AC88	n_sdDrvInit	Manatee driver load + ARM7 start; silent stub until native sound
+8C043EF0	n_sy_thread_switch	Shinobi thread switch: one host fiber per guest context block
+8C085640	n_crt_longjmp	longjmp: host longjmp to the setjmp call site (recomp.py SETJMP)
+8C0440F0	n_sy_thread_switch_irq	thread switch requested in an interrupt: done when the handler returns
+8C04983A	n_mwSndOpenPort	MWSND +0
+8C049BE6	n_mwSndClosePort	MWSND +16
+8C049D0C	n_mwSndPlay	MWSND +20
+8C049D5C	n_mwSndStop	MWSND +24
+8C049D82	n_mwSndGetBufSmpl	MWSND +28
+8C049D96	n_mwSndSetNumChan	MWSND +32
+8C049E58	n_mwSndGetPlayPos	MWSND +36
+8C049EAE	n_mwSndSetSfreq	MWSND +40
+8C049EB2	n_mwSndGetSfreq	MWSND +44
+8C049EB6	n_mwSndSetBits	MWSND +48
+8C049EBA	n_mwSndGetBits	MWSND +52
+8C049F04	n_mwSndSetVol	MWSND +56
+8C049F9C	n_mwSndGetVol	MWSND +60
+8C049FA2	n_mwSndSetPan	MWSND +64
+8C049FF4	n_mwSndGetPan	MWSND +68
+8C04A1B4	n_mwSndSetExPrm	MWSND +72
+8C04A1EC	n_mwSndGetExPrm	MWSND +76
+8C04A38A	n_mwSndTrns	MWSND +80
+8C04A386	n_mwSndNop	MWSND +84
+8C04A3DA	n_mwSndGetTrnsStat	MWSND +88
+8C04A6CC	n_mwSndPadToBlock	MWSND +88 (vtable +88): pad a position to a 128-sample block
+8C04A76C	n_mwSndDiscardBlocks	MWSND +92 (vtable +92): whole blocks of n samples
+8C0428A8	n_pl_init	play log init: always succeeds (sdk/playlog.c)
+8C043958	n_pl_read	play log read: returns the cached (empty) record
+8C048CA2	n_sy_mmu_unmap	Shinobi: remove a UTLB mapping (r4 = entry index from sy_mmu_map): clears the valid bit through the UTLB address/data arrays (F6000000/F7000000), which the runtime does not model. Native: drops the runtime mapping.

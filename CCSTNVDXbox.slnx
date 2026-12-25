@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x86" />
+    <Platform Name="Xbox" />
+  </Configurations>
+  <Project Path="CCSTNVDXbox.vcxproj" Id="79ab5530-73de-497f-9e41-f32507179055" />
+</Solution>

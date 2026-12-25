@@ -1,0 +1,8 @@
+address	hook	notes
+8C08D460	h_text_draw	the game text-drawing function (string r4, x fr4, y fr5): Dreamcast -> Xbox wording at draw time (sdk/xbox_text_apply.c)
+8C0B5DE0	h_kobeya_menu	Tomoyo's room menu set-up: hides the VMU mini-game item (sdk/xbox_menu.c)
+8C08DB98	h_text_draw2	second text-drawing function, same arguments (menu items and labels): same English/Xbox handling as h_text_draw
+8C092734	h_vmsel_draw	memory card select screen draw: one console icon and one slot instead of 4 ports x 2 VMUs (sdk/xbox_menu.c)
+8C024D84	h_sprite_draw	sprite draw: moves/skips the select screen's icons (sdk/xbox_menu.c)
+8C08C1B4	h_box_draw	frame/box draw: moves the select screen's highlight boxes with the icons (sdk/xbox_menu.c)
+8C08D824	h_story_draw	story typewriter text (stage intros): English drawn at the same reveal progress (sdk/xbox_text_apply.c)

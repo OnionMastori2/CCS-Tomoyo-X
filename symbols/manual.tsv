@@ -1,0 +1,112 @@
+address	name	library	notes
+8C010000	startup	startup	entry: sets a system register and the stack, jumps to 8C010068
+8C010068	startup_main	startup	fills the stack with 'SEGA', calls startup_init_sections, jsr main, loops forever
+8C01009C	startup_init_sections	startup	zeroes BSS, copies initialised data
+8C08A67C	main	game	called by startup_main
+8C0857A8	memset	C runtime	memset(dst r4, value r5, count r6), returns dst
+8C0483DE	syMalloc	Shinobi	thunk through a pointer table; called from main with sizes 0x800-0x50000; body at 8C0483F2 masks interrupts and rounds up to 32 bytes
+8C0483E8	syFree?	Shinobi	second thunk through the same table, right after syMalloc (unconfirmed)
+8C08AA2C	sbInitSystem?	game framework	main's first call; compiled into the game (Katana ships sbInitSystem as source); masks interrupts, calls ~8 Shinobi init routines, heap setup, then run_global_constructors (name unconfirmed)
+8C08AB84	run_global_constructors	game framework	calls each pointer in a table except 0 and -1 (C++ constructor list), then one final function; Katana syStartGlobalConstructor equivalent
+8C0858C8	__divls	C runtime	signed 32-bit divide, r1 / r0 -> r0; verified against C on 200k cases (tests/test_divide.c)
+8C08597C	__divlu	C runtime	unsigned divide, r1 / r0 -> r0; verified (tests/test_divide.c)
+8C085A74	__modls	C runtime	signed modulo, r1 % r0 -> r0; verified (tests/test_divide.c)
+8C085B3C	__modlu	C runtime	unsigned modulo, r1 % r0 -> r0; verified (tests/test_divide.c)
+8C02DA80	kmSetBorderColor	KAMUI2	writes PVR reg 0x40 (VO_BORDER_COL) with color & 0xFFFFFF through 8C0353E0; native n_kmSetBorderColor
+8C02B52A	km_read_pvr_reg	KAMUI2	returns *(A05F8000 + r4); internal
+8C02B520	km_write_pvr_reg	KAMUI2	writes a PVR register (offset r4, value r5); internal
+8C036340	sy_wait_vblank	Shinobi	polls SPG_STATUS bit 0x2000 with a TMU0 timeout; native n_sy_wait_vblank
+8C04514C	sy_set_border_and_sync	Shinobi	kmSetBorderColor(arg) then sy_wait_vblank; called from sbInitSystem
+8C0476CC	sy_hw_init_regs	Shinobi	clears INTC/SCIF, writes the {reg,value} table at 8C0EA7A8; native no-op
+8C047538	sy_hw_init?	Shinobi	called from sbInitSystem; masks interrupts, sy_hw_init_regs, stores its argument, calls 8C0475F8 and 8C047DBC
+8C047DBC	sy_exception_init	Shinobi	cache bits + exception vector code copy to VBR; native no-op
+8C0475F8	sy_subsystem_init?	Shinobi	calls ~10 Shinobi sub-inits in a row (timers, peripherals, GD, sound...)
+8C046C30	sy_cache_invalidate	Shinobi	P2 self-jump + OC address array zeroing; native no-op
+8C0463EC	sy_cache_config	Shinobi	CCR mode bits; native no-op
+8C048C10	sy_mmu_map	Shinobi	UTLB mapping (vaddr r4, paddr r5, size code r6); native records it for store queues
+8C049658	sy_sq_mmu_setup	Shinobi	if MMUCR.AT: maps E0000000-E0FFFFFF to RAM 0C000000, E1000000-E17FFFFF to TA FIFO 10000000, one page to YUV 10800000 (1 MB pages)
+8C041E58	sy_modem_detect	Shinobi	modem ID probe over G2; native returns -1 (no modem)
+8C045CBC	sy_g2_copy	Shinobi	CPU copy over the G2 bus: r4 src, r5 dst, r6 unit size 1/2/4, r7 count, stack +36/+40 src/dst step mode (0 fixed, 1 up, 2 down); pauses G2 DMA and waits on the FIFO around it
+8C045E70	sy_g2dma_init	Shinobi	G2 DMA set-up: resets channel registers, builds 52-byte channel records, registers the DMA interrupt handler
+8C046EA0	sy_irq_register?	Shinobi	registers an interrupt handler in the table set up by sy_exception_init
+8C045084	sy_cable_detect	Shinobi	AV cable from AICA 0x2C00 bits 8-9; native reports VGA (0)
+8C044EA0	sy_av_region_init	Shinobi	combines cable type with the region code (chars 0-3 via 8C03A598/8C03A5C0)
+8C044A5C	sy_rtc_read	Shinobi	RTC counter to *r4 (seconds since 1950); native from platform time
+8C0449D0	sy_rtc_get?	Shinobi	reads the RTC until two reads agree (retries up to 50)
+8C04460C	sy_rtc_init?	Shinobi	clock set-up, calls sy_rtc_get
+8C03A318	gdfs_init	Shinobi	gdFs init body; driver table 8C0E957C set into *8C0F2BD0; native
+8C03875E	gdFsInit	Shinobi	called from sbInitSystem; tail-jumps to gdfs_init
+8C03A3EC	gdFsOpen	Shinobi	driver slot +64; native
+8C039AF4	gdFsClose	Shinobi	native
+8C03A394	gdfs_change_dir	Shinobi	driver slot +36; native
+8C039ADC	gdFsChangeDir	Shinobi	jumps to gdfs_change_dir(name, 0)
+8C03A3D6	gdfs_find	Shinobi	driver slot +48: look a name up, fill GDFS_DIRINFO {+0 FAD, +4 size, +8 flags}; native
+8C039B2C	gdFsGetFileSize	Shinobi	native
+8C039B46	gdFsGetFileSctSize	Shinobi	native
+8C039B7A	gdFsSeek	Shinobi	native
+8C039BC6	gdFsTell	Shinobi	native
+8C039C1E	gdFsRead	Shinobi	native
+8C039D84	gdFsReqRd32	Shinobi	native
+8C03A0A4	gdFsGetStat	Shinobi	native
+8C03A0BC	gdfs_get_num_tr	Shinobi	native
+8C03A0D2	gdfs_stop_tr	Shinobi	native
+8C039AD0	gdFsCreateDirhn?	Shinobi	fills a 3-word dir record {0, r5, 0}, returns it
+8C037620	cri_gd_device_if	CRI CVFS	returns the GD device interface table 8C0F2AFC (gdCi* functions)
+8C047500	cri_cvfs_setup	CRI CVFS	cvFsInit; cvFsAddDev("GD", cri_gd_device_if, 0); cvFsSetDefDev("GD")
+8C0410EE	cvFsOpen	CRI CVFS	from error strings
+8C032960	km_wait_vblank	KAMUI2	SPG_STATUS vblank poll with TMU0 timeout; native
+8C032A00	km_hw_init	KAMUI2	reads PVR ID/revision, programs ~17 PVR registers, waits for vblank
+8C02B3CE	km_init_core	KAMUI2	KAMUI2 initialisation (copyright string); calls km_hw_init and sets up internal state
+8C02595E	km_init?	KAMUI2	called from main and the game; Holly-revision workaround, km_init_core(0), 8C025D14
+8C085BF4	crt_movstr	C runtime + game framework	compiler block-copy helper: r0 bytes from r2 to r1 via unrolled table 8C085C54; native
+8C085C00	crt_movstr_odd	C runtime + game framework	same, odd word count entry; native
+8C04AC88	sdDrvInit	CRI/Manatee	checks SDRV header, DMA driver into ARAM, starts ARM7, waits ready; native stub
+8C04F4CC	sd_aram_read32	CRI/Manatee	reads a word from sound RAM via sy_g2_copy
+8C045CBC	sy_g2_copy	Shinobi	G2 bus copy using G2 DMA channel
+8C040D54	cvfs_call_err_cb	Shinobi	CVFS: calls the registered error callback (data-referenced)
+8C043EF0	sy_thread_switch	Shinobi	saves all registers to the context block, switch hook *8C11179C, current *8C0F2C58, restores next block, rte; native (fibers)
+8C0441F4	sy_thread_create?	Shinobi	thread library: create (r5 entry, r6 stack?)
+8C085860	crt_setjmp	C runtime + game framework	setjmp; call sites get a host setjmp (recomp.py)
+8C085640	crt_longjmp	C runtime + game framework	longjmp; native
+8C0440F0	sy_thread_switch_irq	Shinobi	patches the interrupt return to 8C043F20 so the switch happens at rte; native (deferred switch)
+8C0428A8	pl_init	Shinobi	Sega play log (fmMng 1.04) init; record keyed by IP.BIN product number in flash partition 3; native
+8C043958	pl_read	Shinobi	play log read (name or 0, buf); native
+8C09E734	game_playlog_start	game	allocates sys_cfg_buf/playlog work1/work2, loops on pl_init
+8C09E808	game_playlog_task	game	5-state task reading/updating the play log
+8C066900			data-referenced function start (literal loads before the prologue); analysis began later
+8C066904			data-referenced function start (literal loads before the prologue); analysis began later
+8C069938			data-referenced function start (literal loads before the prologue); analysis began later
+8C06B652			data-referenced function start (literal loads before the prologue); analysis began later
+8C06C2FE			data-referenced function start (literal loads before the prologue); analysis began later
+8C06C306			data-referenced function start (literal loads before the prologue); analysis began later
+8C0980EC			data-referenced function start (literal loads before the prologue); analysis began later
+8C09DFE4			data-referenced function start (literal loads before the prologue); analysis began later
+8C09E4E8			data-referenced function start (literal loads before the prologue); analysis began later
+8C0A8188			data-referenced function start (literal loads before the prologue); analysis began later
+8C0A8248			data-referenced function start (literal loads before the prologue); analysis began later
+8C0B4F10			data-referenced function start (literal loads before the prologue); analysis began later
+8C0B5838			data-referenced function start (literal loads before the prologue); analysis began later
+8C0B701C			data-referenced function start (literal loads before the prologue); analysis began later
+8C0B73B4			data-referenced function start (literal loads before the prologue); analysis began later
+8C0B85BC			data-referenced function start (literal loads before the prologue); analysis began later
+8C0B8924			data-referenced function start (literal loads before the prologue); analysis began later
+8C0BA42C			data-referenced function start (literal loads before the prologue); analysis began later
+8C0BA800			data-referenced function start (literal loads before the prologue); analysis began later
+8C0BADB4			data-referenced function start (literal loads before the prologue); analysis began later
+8C0BB334			data-referenced function start (literal loads before the prologue); analysis began later
+8C065F16		CRI/Manatee	second entry of 8C065F14 (skips its "mov.l @(..),r4"): called through r11 from 8C066718 with its own r4 - the dispatch miss before the bonus mini-game
+8C01D834			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C0223E4			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C069D9A			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C06C2EE			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C06C2F6			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C06DBDC			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C06DBE4			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C070BE2			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C070BE6			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C070BEA			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C070BF2			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C085C54			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C085CF4			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C0B75E0			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)
+8C0B7F2C			function reached only through a data pointer table (found by scanning data for code addresses; 8C0B75E0 = Video Swap dispatch miss)

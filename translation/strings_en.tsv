@@ -1,0 +1,805 @@
+address	english	notes
+8C107BD5	Caution	health warning title
+8C107A70	This game contains scenes that use flashing\nscreens and bright flashes of light.\nIn very rare cases, they may briefly cause\nmuscle spasms or loss of consciousness...\nScary things like that can happen, so please\nread the instruction manual before you play!	health warning, first boot only
+8C105699	Start	title menu
+8C1056A2	Options	title menu
+8C1056AD	Homepage	title menu (Dream Passport, disabled)
+8C1056BA	Tomoyo's Room	title menu
+8C105719	All sorts of\nbonuses are here!	title menu hint (Tomoyo)
+8C105735	☆ Start Menu ☆	title menu heading
+8C10574C	Choose with the D-pad and press START	title menu help
+8C0F90CC	Using the file on\n$1.	save device prompt
+8C0F9108	A file will be created on\n$1.\nIs that all right?	save device prompt
+8C108208	Yes	
+8C10820D	No	
+8C0F43C8	Controller 1 was disconnected.\nPlease reconnect it.	Dreamcast: port A controller removed
+8C0F5440	Yes	
+8C0F5446	No	
+8C0F5454	Pause	
+8C0F5A50	$3	memory card select label above the controller (Dreamcast: ポートＡ-Ｄ, the game writes the letter); the Xbox shows one console icon labelled with the save device
+8C0F5A5C	Blocks left\n%3d/%3d	
+8C0F5A74	Please insert a memory unit	
+8C0F5E60	#-# Results	stage number filled in at run time
+8C0F5E94	Here are the\nresults for #-#!	
+8C0F5EB4	No autosave space was found on\n$1.\nPress the A button when you're ready.	
+8C0F617D	Alright, this time it's this one.\nTa-daaa!\n	Kero
+8C0F61A4	Let's give it everything\nwe've got again~!\n	Kero
+8C0F61CF	This time it's this one!\n	Kero
+8C0F61E1	Let's jump right in\nthis time too~!\n	Kero
+8C0F6204	The highlight here is that it's\nthe Cardcaptor's very first job!	Kero
+8C0F623C	Sakura and Fly in the same\nshot - nice one!	Kero
+8C0F626A	By the way, this time's Clow\nCard is this one. It's Fly!	Kero
+8C0F62A0	You got Fly in the shot nicely!	Kero
+8C0F62B7	This is the debut of the battle\ncostume! Sakura's friend Tomoyo\nmade it, y'know. Gotta say,\nTomoyo's got great taste!	Kero
+8C0F6353	Sakura and Watery in the same\nshot - nice one!	Kero
+8C0F6387	You got Watery in the shot nicely!	Kero
+8C0F63A2	You really caught Watery's\nquick moves!	Kero
+8C0F63D0	Sakura and Thunder in the same\nshot - nice one!	Kero
+8C0F6400	Sakura's cat ears are pretty\ncute, but my ears are way\ncooler, right?	Kero
+8C0F6453	This battle costume's made of\ninsulating rubber. I bet Tomoyo picks\nher materials to match the spirit\nSakura's up against!	Kero
+8C0F64DD	You got Thunder in the shot nicely!	Kero
+8C0F64F6	You got the snow bunny nicely!	Kero
+8C0F6511	Sakura and the snow bunny in\nthe same shot - nice one!	Kero
+8C0F6543	Nice find!	Kero
+8C0F6558	That one was easy, huh.	Kero
+8C0F6571	That one was tough, huh.	Kero
+8C0F658A	That's a great shot!	Kero
+8C0F659F	Whoa. That's some pretty\nslick camerawork.	Kero
+8C0F65CB	But how on earth are you\neven filming all this?\nIt's a mystery...	Kero
+8C0F660E	So cute!	Kero
+8C0F6621	You got Sakura nicely!	Kero
+8C0F6638	Sakura's really giving it her all!	Kero
+8C0F6651	That's Sakura's personal\ncamerawoman for ya!	Kero
+8C0F6679	Every time I see myself,\nI look so cool~	Kero
+8C0F6699	My costume's pretty\nsnazzy too, huh?	Kero
+8C0F66C1	Results	
+8C0F66D2	Best Shot	
+8C0F66E1	Secret	
+8C0F66F1	Success	
+8C0F66FA	Failed	
+8C0F6703	first	ordinal: piece of "Nth Best Shot/Secret"
+8C0F670A	second	
+8C0F6711	third	
+8C0F6718	fourth	
+8C0F671F	fifth	
+8C0F6726	sixth	
+8C0F672D	seventh	
+8C0F6734	eighth	
+8C0F673B	ninth	
+8C0F674F	Didn't get the Best Shot...	Kero
+8C0F6770	Didn't get a single Secret.\nTry harder next time!	Kero
+8C0F67AD	front	hint piece: camera direction
+8C0F67B2	side	
+8C0F67B7	back	
+8C0F67BE	Video items	
+8C0F67D1	Music items	
+8C0F67E4	VM Game	
+8C0F67EF	Introduction items	
+8C0F6804	A puzzle game starring me!	Kero
+8C0F68A1	%s...\nOkay, that's it!	
+8C0F68FA	As a special treat, I'll give\nyou a hint for this part~	Kero
+8C0F6926	Giving up on autosave.	
+8C0F6F3C	Meet Sakura Kinomoto, the Cardcaptor	profile: Sakura (one string per line)
+8C0F6F65	who collects the Clow Cards.	
+8C0F6F87	Day to day, though, Sakura is a fourth	
+8C0F6FB0	grader at Tomoeda Elementary. She's	
+8C0F6FD9	wonderfully athletic and belongs to	
+8C0F7002	the cheerleading club. Her bright	
+8C0F702B	personality and dazzling smile make her	
+8C0F7054	everyone's favorite! She accidentally	
+8C0F707D	scattered the Clow Cards, and now she	
+8C0F70A6	has to collect them all again...	
+8C0F70CF	But I'm sure Sakura will be	
+8C0F70F8	just fine!	
+8C0F7103	This is Sakura's older brother.	profile: Toya
+8C0F7122	He attends Seijo High School, right	
+8C0F714B	next to Tomoeda Elementary.	
+8C0F7172	He's always working one part-time job	
+8C0F719B	or another, and seems awfully busy.	
+8C0F71BC	Sakura calls him her "mean big brother,"	
+8C0F71E5	but he's always looking out for her.	
+8C0F720C	He's a kind brother who truly	
+8C0F7235	cares about his little sister!	
+8C0F725C	This is Sakura's father, her pride and joy.	profile: Fujitaka
+8C0F7283	He's wonderful at both cooking and	
+8C0F72AC	sewing. He works as a university	
+8C0F72D5	archaeology professor.	
+8C0F72E8	He's a lovely father who always watches	
+8C0F7311	over Sakura with a gentle smile!	
+8C0F7338	This is Sakura's mother.	profile: Nadeshiko
+8C0F7359	Sadly, she passed away when Sakura	
+8C0F7382	was three years old.	
+8C0F7395	But a photo of her is always on	
+8C0F73BE	display in Sakura's home.	
+8C0F73E7	This is Kero-chan, also known as	profile: Kero
+8C0F7410	Cerberus, Beast of the Seal.	
+8C0F7429	Seeing him chatter in an Osaka accent	
+8C0F7452	while looking like a stuffed toy is	
+8C0F747B	just too cute! But this form is only	
+8C0F74A4	temporary, because the cards were	
+8C0F74CD	scattered. He knows everything about	
+8C0F74F6	the Clow Cards, and he's Sakura's	
+8C0F751F	dependable partner!	
+8C0F7538	He's the best friend of Sakura's brother,	profile: Yukito
+8C0F755F	and the person Sakura admires.	
+8C0F7584	He seems so calm and gentle, but	
+8C0F75AD	he's actually great at every sport and	
+8C0F75D6	has a huge appetite. He always seems	
+8C0F75FF	to be carrying something to eat!	
+8C0F7622	A transfer student from Hong Kong,	profile: Syaoran
+8C0F7645	and Sakura's rival in collecting	
+8C0F766A	the cards.	
+8C0F7673	He seems to be related to Clow Reed,	
+8C0F769C	who made the Clow Cards, through his	
+8C0F76C3	mother's side, and knows them well.	
+8C0F76EA	He fights the cards with the sword and	
+8C0F7713	charms passed down in his family.	
+8C0F7732	This is me, Tomoyo Daidouji.	profile: Tomoyo
+8C0F7749	I'm in the same class as Sakura, and	
+8C0F7772	we're always the best of friends.	
+8C0F7793	Ever since Sakura became active as	
+8C0F77BC	a Cardcaptor, I've had the honor of	
+8C0F77E5	making her costume for every capture.	
+8C0F780E	Recording her on video in them is	
+8C0F7837	another of my very important duties!	
+8C0F785E	Filming Sakura wearing clothes I made	profile: Tomoyo (cont.)
+8C0F7887	has long been a dream of mine! Now	
+8C0F78B0	that it has come true, I'm so very	
+8C0F78D9	happy!	
+8C0F78EA	This is the book that held the Clow Cards.	intro: Book of Seals
+8C0F7913	It seems it couldn't be opened by	
+8C0F793C	anyone without magic power.	
+8C0F7955	Open the cover, and there's a single	
+8C0F797E	hollow just the right size to hold the	
+8C0F79A7	deck of cards, where they're kept.	
+8C0F79D0	An item no Cardcaptor can do without	intro: Sealing Wand
+8C0F79F9	while out capturing cards.	
+8C0F7A22	Normally it takes the shape of a key.	
+8C0F7A4B	Chanting a spell over the key turns it	
+8C0F7A74	into a wand that she can use.	
+8C0F7A99	She uses this wand to seal cards and	
+8C0F7AC2	whenever she uses magic.	
+8C0F7AE7	It can also be made small. Worn like	
+8C0F7B10	this, as a pendant around the neck,	
+8C0F7B39	it can go everywhere with you. Lovely,	
+8C0F7B62	isn't it?	
+8C0F7B69	That's what Sakura does, isn't it?	
+8C0F7B8C	This is the magic card "Windy."	intro: Windy
+8C0F7BB3	It's one of the four elemental cards,	
+8C0F7BDC	the senior magics, so they say it's	
+8C0F7C05	very strong. Yet it seems very gentle	
+8C0F7C2C	by nature, and suited to defending	
+8C0F7C55	and supporting attacks.	
+8C0F7C6C	"Fly."	intro: Fly
+8C0F7C79	A card that means "to fly."	
+8C0F7CA2	Sakura often uses this card	
+8C0F7CCB	to fly through the sky.	
+8C0F7CE2	This is the magic card "Shadow."	intro: Shadow
+8C0F7D07	It can control shadows at will.	
+8C0F7D30	The more shadows it gathers, the	
+8C0F7D59	stronger it can become, but being	
+8C0F7D82	a shadow, it is weak against	
+8C0F7DAB	light.	
+8C0F7DBC	This is the magic card "Watery."	intro: Watery
+8C0F7DE5	This card is another of the four	
+8C0F7E0E	elemental cards. Unlike Windy,	
+8C0F7E35	this card is very aggressive	
+8C0F7E5E	by nature.	
+8C0F7E71	This is the magic card "Thunder."	intro: Thunder
+8C0F7E98	It can call down lightning. Its	
+8C0F7EC1	true form is that of a beast. This	
+8C0F7EEA	card is very aggressive too, and	
+8C0F7F13	must be handled with great care.	
+8C0F7F3C	These are the pajamas she wore when	intro: costume - pajamas
+8C0F7F63	she chased after "Fly." Pink and	
+8C0F7F8A	ever so cute!	
+8C0F7F9F	The star-shaped buttons are the	
+8C0F7FC6	finishing touch.	
+8C0F7FD7	The outfit from her memorable first	intro: costume - date clothes
+8C0F7FFE	date with Yukito.	
+8C0F801B	The black lines stand out beautifully	
+8C0F8042	on the off-white fabric. With the	
+8C0F8069	matching hat, it's adorable!	
+8C0F8086	The battle costume from the opening.	intro: costume - opening
+8C0F80AF	A pink dress full of frills and ribbons,	
+8C0F80D8	with wings on the back,	
+8C0F8101	too.	
+8C0F8112	The big hat to match the skirt	
+8C0F8139	is the highlight.	
+8C0F814C	The costume from when she caught	intro: costume - episode 3
+8C0F816D	"Watery." It's styled like a clown.	
+8C0F8192	The hat with long ears and the	
+8C0F81B7	pointy-toed shoes really complete	
+8C0F81DE	the look, don't they?	
+8C0F81FB	The pom-poms on every tip are	
+8C0F8222	the finishing touch.	
+8C0F823D	The costume from when she caught	intro: costume - episode 8
+8C0F825C	"Thunder." So it wouldn't conduct	
+8C0F8283	electricity, it's made entirely of	
+8C0F82AA	rubber. On an apron dress with a big	
+8C0F82D1	bow at the waist, I added a tail and	
+8C0F82F8	a cat-ear headband to give it a	
+8C0F831F	kitty look.	
+8C0F832E	The highlights are the collar and the	
+8C0F8355	little bells on the ribbon tips.	
+8C0F8372	Sakura Kinomoto	profile names
+8C0F83D2	Nadeshiko Kinomoto	
+8C0F83EE	Kero-chan	
+8C0F844C	Yukito Tsukishiro	
+8C0F84B8	Li Syaoran	
+8C0F852A	Tomoyo Daidouji	
+8C0F8592	Book of Seals	
+8C0F8606	Sealing Wand	
+8C0F8666	Windy	
+8C0F86CA	Fly	
+8C0F8722	Shadow	
+8C0F8788	Watery	
+8C0F87FA	Thunder	
+8C0F8864	Pajamas with skates	
+8C0F887B	Date outfit	
+8C0F88E1	Opening battle costume	
+8C0F895D	Episode 3 battle costume	
+8C0F89C5	Episode 8 battle costume	
+8C0F8D9A	Test	
+8C0F9170	Please choose $2\nfor autosave.	
+8C0F91A8	Selected\n$1.	
+8C0F91F4	Autosave needs 0 free blocks\non $1.	block count filled in by the game?
+8C0F9240	Autosave needs 0 free blocks\non $1.\nGiving up on autosave.	
+8C0F92AC	Giving up on autosave.	
+8C0F92CC	$1 was removed.\nReturning to the $2 selection.	
+8C0F9358	Tomoyo	
+8C0F935F	Sakura	
+8C0F9366	Kero	
+8C0F9430	Loading	
+8C0F943D	Loading complete	
+8C0F944E	Now loading.\nPlease wait a moment.	Tomoyo
+8C0F947E	Loaded successfully!	Tomoyo
+8C0F9493	The file is damaged,\nso it couldn't be loaded.	Tomoyo
+8C0F94C9	Saving	
+8C0F94D6	Saving complete	
+8C0F94E7	Saving now.\nPlease don't turn off the power.	
+8C0F9521	Saved successfully!	Tomoyo
+8C0F9536	$1 is damaged,\nso it couldn't be saved.	Tomoyo
+8C0F9583	Load	
+8C0F958A	Save	
+8C0F95C4	No autosave space was found on\n$1.\n\nPress the A button when you're ready.	
+8C0F9695	Giving up on autosave.	
+8C0F972C	Enter video label	
+8C0F9749	Back Cancel Done	name entry: three commands (positions fixed)
+8C0F977A	Is "%s"\nall right?	
+8C0F9794	Stop saving?	
+8C0F97B3	Choose with the D-pad and\npress the A button.\nPress B to go back.	
+8C0F9960	New Game	
+8C0F996B	Stage 1	
+8C0F9976	Stage 2	
+8C0F9981	Stage 3	
+8C0F998C	SP Stage	
+8C0F9997	Continue	
+8C0F99A6	Back	
+8C0F99AD	Start here if this is\nyour first time playing.	
+8C0F99D7	Stage 1:\nThe Fly chapter.	
+8C0F99F3	Stage 2:\nThe Watery chapter.	
+8C0F9A13	Stage 3:\nThe Thunder chapter.	
+8C0F9A31	Special Stage:\nThe date chapter.	
+8C0F9A55	Continue from\nwhere you left off.	
+8C0F9A79	Return to the\nStart Menu.	
+8C0F9A97	☆ Game Menu ☆	
+8C0F9AAC	Choose with the D-pad and\npress the A button.	
+8C0FB1BC	front	camera direction (HUD)
+8C0FB1C1	side	
+8C0FB1C6	back	
+8C0FB1CE	up close	
+8C0FB1D7	Sakura	HUD target names
+8C0FB1DE	Kero-chan	
+8C0FB1E9	Fly	
+8C0FB1F0	Thunder	
+8C0FB1F9	Watery	
+8C0FB206	Watery 1	
+8C0FB214	Watery 2	
+8C0FB222	Watery 3	
+8C0FB230	Watery 4	
+8C0FB23E	Yukito	
+8C0FB245	Penguin	
+8C0FB24E	Sunfish	
+8C0FB257	Turtle	
+8C0FB25C	Other	
+8C0FB3B1	Game Over	
+8C0FB3C0	That's the end.\nPlease try again!	Tomoyo
+8C0FB3EA	Please press the A button.	
+8C0FB4A8	Game Mode	
+8C0FB4B5	Free Mode	
+8C0FB4C2	A mode where you get a game over\nif you don't film well!	Kero
+8C0FB4FC	No game over, so you can\nfilm however you like!	Kero
+8C0FB534	☆ Game Menu ☆	
+8C0FB8F0	Stage stories	
+8C0FB90D	Characters	
+8C0FB92A	Clow Cards	
+8C0FB941	Costumes	
+8C0FB954	Back	
+8C0FBA0E	Stage 1	
+8C0FBA19	Stage 2	
+8C0FBA24	Stage 3	
+8C0FBA2F	SP Stage	
+8C0FBA3C	Sakura Kinomoto	
+8C0FBA4D	Nadeshiko Kinomoto	
+8C0FBA60	Kero-chan (Cerberus)	
+8C0FBA79	Yukito Tsukishiro	
+8C0FBA8A	Li Syaoran	
+8C0FBA99	Tomoyo Daidouji	
+8C0FBAAC	Book of Seals	
+8C0FBABB	Sealing Wand	
+8C0FBACA	Windy	
+8C0FBAD5	Fly	
+8C0FBADC	Shadow	
+8C0FBAE5	Watery	
+8C0FBAF0	Thunder	
+8C0FBAF9	Pajamas with skates	
+8C0FBB10	Date outfit	
+8C0FBB23	Opening battle costume	
+8C0FBB44	Episode 3 battle costume	
+8C0FBB5D	Episode 8 battle costume	
+8C0FBB76	☆ Stage Stories ☆	
+8C0FBB99	☆ Characters ☆	
+8C0FBBBC	☆ Clow Cards ☆	
+8C0FBBD9	☆ Costumes ☆	
+8C0FBBFC	Please choose what you'd\nlike me to tell you about.	Tomoyo
+8C0FBC2C	{fdcc☆ S e c r e t ☆}	keeps the closing colour code
+8C0FBC4D	☆ Introductions ☆	
+8C0FBC5E	Go back to Tomoyo's Room?	
+8C0FBC98	No autosave space was found on\n$1.\n\nPress the A button when you're ready.	
+8C0FBD1C	Giving up on autosave.	
+8C0FBF9B	Opening	
+8C0FBFA8	Ending	
+8C0FBFB5	Stage 1 Opening	
+8C0FBFCE	Stage 1 Ending	
+8C0FBFE7	Stage 2 Opening	
+8C0FC000	Stage 2 Ending	
+8C0FC019	Stage 3 Opening	
+8C0FC032	Stage 3 Ending	
+8C0FC04B	Special Stage Opening	
+8C0FC06C	Special Stage Ending	
+8C0FC08D	Eyecatch	
+8C0FC09A	Game Over	
+8C0FC0A9	☆ Videos ☆	
+8C0FC0B8	Go back to Tomoyo's Room?	
+8C0FC0D7	Please choose a movie to watch.	Tomoyo
+8C0FC534	Returns the game settings to how\nthey were when you bought it.	
+8C0FC570	Saving now.	
+8C0FC584	No autosave space was found on\n$1.\nPress the A button when you're ready.	
+8C0FC62B	No	option values (right-aligned slot)
+8C0FC634	Yes	
+8C0FC63D	Off	
+8C0FC646	On	
+8C0FC64F	Stereo	
+8C0FC658	Mono	
+8C0FC661	Normal	
+8C0FC66A	Inverted	
+8C0FC673	Easy	
+8C0FC67C	Hard	
+8C0FC687	A button	
+8C0FC690	B button	
+8C0FC699	X button	
+8C0FC6A2	Y button	
+8C0FC6AB	Save/load beep	option (Dreamcast: memory card beep)
+8C0FC6C8	Difficulty	
+8C0FC6D1	Sound output	
+8C0FC6E6	Help menu	
+8C0FC6F9	Event guide	
+8C0FC708	Filming guide	
+8C0FC717	Tomoyo guide	
+8C0FC724	Button settings	
+8C0FC735	Reset	
+8C0FC742	Back	
+8C0FC749	Plays a beep when reading\nfrom or writing to $1.	
+8C0FC787	The difficulty of the game.	Tomoyo
+8C0FC7A2	Choose between normal sound\nand higher-quality sound.	
+8C0FC7E4	Whether you need my\nexplanations or not.	Tomoyo
+8C0FC80E	Shows guides for the\nsecret filming spots!	Kero
+8C0FC83A	Marks the people you\nshould film!	Kero
+8C0FC86C	Tomoyo helps you film with\nmarkers and her voice!	Kero
+8C0FC8A8	Change what the buttons do!	Kero
+8C0FC8C5	Returns the game settings to how\nthey were when you bought it.	
+8C0FC8FF	Return to the Start Menu.	
+8C0FC91E	Shoot button	
+8C0FC92D	Zoom button	
+8C0FC93A	Camera turn L/R	
+8C0FC94F	Camera tilt up/down	
+8C0FC964	Camera pan L/R	
+8C0FC977	Pick the button you press\nto take a Best Shot	Kero
+8C0FC9A5	Pick the button you press\nto zoom	Kero
+8C0FC9CB	Pick the button you press\nto turn the camera	Kero
+8C0FC9FB	Pick the button you press\nto tilt the camera up or down	Kero
+8C0FCA2F	Pick the button you press\nto pan the camera left or right	Kero
+8C0FCA65	Back to the Options menu!	Kero
+8C0FCA82	☆ Options ☆	
+8C0FCA93	☆ Button Settings ☆	
+8C0FCAAA	Giving up on autosave.	
+8C0FCF50	Catch You Catch Me	music: opening theme
+8C0FCF6C	When I'm With You	music
+8C0FCF7B	Preview BGM	
+8C0FCF88	A Peaceful Day	
+8C0FCF95	The Chase	
+8C0FCF9E	A Fresh Morning	
+8C0FCFAD	The Date of My Dreams	
+8C0FCFBE	Shopping	
+8C0FCFCB	Sakura's Theme 2	
+8C0FCFDC	The Happy Cherry Blossom Lane	
+8C0FCFF3	Sakura's Theme 1	
+8C0FD004	Full of Energy	
+8C0FD013	The Card Attacks	
+8C0FD024	Subtitle	
+8C0FD031	Rollerblades	
+8C0FD042	Eyecatch	
+8C0FD04F	Leave It to Kero-chan	
+8C0FD064	So Sad	
+8C0FD06F	Showdown!	
+8C0FD07A	Clow Card	
+8C0FD087	Panic	
+8C0FD090	Hoe?	voice clips
+8C0FD097	Clow Card...	
+8C0FD0A6	Ufufu, Sakura...	
+8C0FD0BB	Sakura's...	
+8C0FD0CC	Something special...	
+8C0FD0D9	Cardcaptor...	
+8C0FD0EC	Sakura...	
+8C0FD0FB	Oh, that's Fly...	
+8C0FD10A	O wind...	
+8C0FD113	Uu-ei	
+8C0FD11C	Windy	
+8C0FD127	Thou...	
+8C0FD132	Fueh...	
+8C0FD139	Ready...	
+8C0FD142	Hurry...	
+8C0FD14B	Right there...	
+8C0FD154	Somehow...	
+8C0FD15F	Waah!	
+8C0FD168	Waaah	
+8C0FD171	Sakura!	
+8C0FD17A	Hyaah	
+8C0FD181	Really...	
+8C0FD18C	Leave it to me!	
+8C0FD197	Here?...	
+8C0FD1A0	Watery	
+8C0FD1AB	Come at me...	
+8C0FD1B6	Stand back...	
+8C0FD1C1	Fly	
+8C0FD1C8	Eek	
+8C0FD1CF	Yeah	
+8C0FD1D4	Nice one...	
+8C0FD1E1	Huh, this is...	
+8C0FD1F0	Wow...	
+8C0FD1F9	Ufufu...	
+8C0FD202	It's huge...	
+8C0FD20D	It'll eat...	
+8C0FD218	Somehow...	
+8C0FD223	Mr. Penguin!	
+8C0FD232	Mr. Penguin!...	
+8C0FD243	The aquarium...	
+8C0FD252	Mm-hm	
+8C0FD257	So gallant...	
+8C0FD262	But Thunder...	
+8C0FD271	Thunder...	
+8C0FD27C	Something like that...	
+8C0FD28B	Li-kun	
+8C0FD292	Thunder god...	
+8C0FD29D	Hah	
+8C0FD2A2	Ah	
+8C0FD2A7	A dream and...	
+8C0FD2B0	Now!	
+8C0FD2B9	Eh?	
+8C0FD2BE	Shadow	
+8C0FD2C7	The one before...	
+8C0FD2D2	The compass...	
+8C0FD2DF	Alright...	
+8C0FD2E8	What should I...	
+8C0FD2F6	Music	
+8C0FD301	Voice	
+8C0FD30A	Back	
+8C0FD315	☆ Music ☆	
+8C0FD324	Go back to Tomoyo's Room?	
+8C0FD343	Choose with the D-pad and\npress the A button	
+8C0FE7B4	It can't overlap another cut	video editor
+8C0FE7DC	The end can't come before the start	
+8C0FE810	It can't overlap another cut	
+8C0FE838	The end can't be the same as the start	
+8C0FE8C8	Go to edit mode.\nIs that all right?	
+8C0FE8F8	This video\ncan't be edited.	
+8C0FE920	Go to playback mode.\nIs that all right?	
+8C0FE94C	Stop playing the video.\nIs that all right?	
+8C0FE97C	Would you like to continue?	
+8C0FE9E4	Game start!	
+8C0FE9F5	Almost over	
+8C0FEC01	That's a bit sad	Tomoyo rating
+8C0FEC0F	Not quite there	
+8C0FEC1E	Good job	
+8C0FEC2B	Nicely done	
+8C0FEC39	Stage 1-1	
+8C0FEC48	Stage 1-2	
+8C0FEC57	Stage 2-1	
+8C0FEC66	Stage 2-2	
+8C0FEC75	Stage 3-1	
+8C0FEC84	Stage 3-2	
+8C0FEC93	Special Stage 1	
+8C0FECA8	Special Stage 2	
+8C0FF438	Stage data	loading screen
+8C0FFC5A	Stage data	
+8C100CBA	Movie data	
+8C100FA6	Movie data	
+8C1016DA	Stage data	
+8C101DC8	Stage data	
+8C102EB6	Movie data	
+8C103641	Movie data	
+8C103C2A	Stage data	
+8C1041BF	Stage data	
+8C104FDD	Movie data	
+8C10539F	Movie data	
+8C1056C9	Let's start\nthe game!	Tomoyo
+8C1056E1	Change the\ngame settings	
+8C1056FD	Connect to\nthe Internet	
+8C10584D	After scattering the Clow Cards,\nSakura was talked into\nbecoming Cardcaptor Sakura by\nKero-chan, the cards' guardian!\nThat very night, a fierce wind\nsuddenly sweeps through town.\nKero-chan says it's the work\nof a "Clow Card."\nBefore she's even ready, it's the\nCardcaptor's very first job!\nDo your best,\nSakura!	stage 1 story (typewriter codes dropped)
+8C105A06	Today our class went to the\naquarium on a field trip.\nBut while we were there, a\npenguin nearly drowned!\nKero-chan says it seems to be\nthe work of the "Watery" card.\nIt's a tough opponent, and\nSakura looks quite troubled.\nIt seems the "great trial" every\nhero must face has come.\nBut that's our Sakura! It looks\nlike she's found a way to solve it.\nNow, let's go back to\nthe aquarium!	stage 2 story
+8C105C53	Today a transfer student from\nHong Kong joined our class.\nHis name is Li Syaoran.\nBut what a surprise!\nLi-kun knew about the\nClow Cards too.\nAnd he even said that he, not\nSakura, would collect them...\nIn the middle of all that, a sudden\nlightning strike!\n\nBut there's something a little\nstrange about this thunder...!?	stage 3 story
+8C105E1B	Today is the day of Sakura's first\ndate with Yukito.\nWhere could they be going? All\ndressed up in her very best,\nSakura heads for Penguin Park.\nFor Sakura, for me, and for\nKero-chan, a heart-pounding\nday is about to begin...	special stage story
+8C1062FC	Home Theater	Tomoyo's room (real start of "ームシアター")
+8C10630B	Video Exchange	
+8C10631A	Videos	
+8C106323	Music	
+8C10632C	Mini-game save	(hidden on Xbox)
+8C10633F	Introductions	
+8C10634A	Back	
+8C106351	Watch the videos\nyou've filmed	
+8C106377	Swap the videos you've\nfilmed with friends	
+8C1063A5	Watch the movies\nfrom the game	
+8C1063CF	Enjoy the music\nfrom the game	
+8C1063F5	Save a mini-game to\na memory unit	(hidden on Xbox)
+8C106422	Learn about the\ncharacters and more	
+8C106447	Play the bonus\npuzzle game	
+8C106469	Return to the\nStart Menu.	
+8C106487	☆ Tomoyo's Room ☆	
+8C1064B3	Snack Hunter Kero-chan DX	
+8C1064CE	☆ Secret ☆	
+8C1064DB	Choose with the D-pad and press the A button	
+8C1066E4	Save to\n$1?	
+8C106718	To save, you need $1\nwith ## free blocks.	
+8C10680C	Snack Hunter Kero-chan	VMU mini-games (menu hidden)
+8C106825	Fly, Kero-chan!	
+8C106836	Tomoyo clock	
+8C106849	Sakura clock	
+8C10685C	Li-kun clock	
+8C10686B	Kero-chan clock	
+8C10687C	Back	
+8C106883	Guide Kero-chan around to\ncollect snacks.	
+8C1068B7	Steer a float to\ncollect coins.	
+8C1068E9	My\ncharacter clock.	
+8C106909	Sakura's\ncharacter clock.	
+8C10692F	Li-kun's\ncharacter clock.	
+8C106951	Kero-chan's\ncharacter clock.	
+8C106975	Return to\nTomoyo's Room.	
+8C106993	☆ Mini-game Save ☆	
+8C1069AC	☆ S e c r e t ☆	
+8C1069BB	Choose with the D-pad and press the A button	
+8C1069EE	"%s"\nIs that all right?	
+8C106A05	Please choose the\n$2 to use.	
+8C106A35	Mini-game	
+8C106A40	Go back to Tomoyo's Room?	
+8C106A5F	It seems there are no games to choose yet.\nPlease go and find some in the game.	
+8C106AAF	This is a program file that only\nruns on a Visual Memory.	
+8C106AED	Even if you save it to $1,\nyou can't play it.\nSave anyway?	
+8C106B3C	This holds a game that only runs on\na Visual Memory. If you delete it,\nyou won't be able to play it.	
+8C106B9D	Is it all right to overwrite it?	
+8C106BBC	Saving failed.	
+8C106BD7	The game has been saved.\nTake the Visual Memory out\nof the socket to play.	
+8C106C2A	$1 was removed.\nReturning to the $2 selection.	
+8C106D54	Controller 1	(Dreamcast: port A socket 1)
+8C106D6C	Stage 1	
+8C106D78	Stage 1	
+8C106DA8	Please choose the $2\nto copy from.	
+8C106DD8	☆ Copy from ☆	
+8C106DE9	Please choose a video\nto copy.	
+8C106E11	☆ Video Exchange ☆	
+8C106E26	Please choose the $2\nto copy to.	
+8C106E56	☆ Copy to ☆	
+8C106E67	☆ Confirm copy ☆	
+8C106E7C	SP Stage	
+8C106E89	--------	
+8C106E9A	There's already a file. Is it all\nright to overwrite it?	
+8C106ED6	Is this all right?	
+8C106EED	While exchanging, never remove\nthe $2.	
+8C106F35	Copying	
+8C106F42	There are no video files\non the selected $2.	
+8C106F7E	You need %d free blocks\non $1.	
+8C106FBA	No $2 for loading\nwas found.	
+8C106FE8	Go back to Tomoyo's Room?	
+8C107007	The exchange is done.\nContinue?	
+8C1072D0	Stage 1-1	(real start of "テージ １－１")
+8C1072E0	SP Stage 1	
+8C1072F0	To save, you need $1\nwith ## free blocks.	
+8C10739A	No BGM	
+8C1073A7	Catch You Catch Me	
+8C1073C3	When I'm With You	
+8C1073D2	Preview BGM	
+8C1073DF	A Peaceful Day	
+8C1073EC	The Chase	
+8C1073F5	A Fresh Morning	
+8C107404	The Date of My Dreams	
+8C107415	Shopping	
+8C107422	Sakura's Theme 2	
+8C107433	The Happy Cherry Blossom Lane	
+8C10744A	Sakura's Theme 1	
+8C10745B	Full of Energy	
+8C10746A	The Card Attacks	
+8C10747B	Subtitle	
+8C107488	Rollerblades	
+8C107499	Eyecatch	
+8C1074A6	Leave It to Kero-chan	
+8C1074BB	So Sad	
+8C1074C6	Showdown!	
+8C1074D1	Clow Card	
+8C1074DE	Panic	
+8C1074E7	Hoe?	
+8C1074EE	Please choose the\n$2 to use.	
+8C10751E	Please choose a video\nto watch.	
+8C1075C0	Oh my, are you sure you want\nto throw this video away?	Tomoyo
+8C1075EE	Go back to Tomoyo's Room?	
+8C10760D	Choose BGM	
+8C10761E	Please choose the music\nfor your video.	
+8C107646	Is this all right?	
+8C10765D	Save the edited\nvideo?	
+8C107685	There's already a file. Is it all\nright to overwrite it?	
+8C1076C1	No $2 for saving\nwas found.	
+8C1076EF	Saved! ☆	
+8C107702	Watch the video again?	
+8C10771F	To watch videos, you need\n$1 with video files on it.	
+8C107769	There are no video files\non the selected $2.	
+8C1077A5	Watch a video from\na different $2?	
+8C1077CF	No $2 for loading\nwas found.	
+8C1077FD	☆ Home Theater ☆	
+8C10787C	Save this stage's\nvideo file?	
+8C1078C4	Save to\n$1?	
+8C1078F8	There's a video file you filmed\nbefore. Is it all right to\noverwrite it?	
+8C107948	To save, you need $1\nwith ## free blocks.	
+8C107994	$1 was removed.\nReturning to the $2 selection.	
+8C1079E4	VTR Save	
+8C1079F1	Please choose the\n$2 to use.	
+8C107A21	Replay data	
+8C107A30	Saved! ☆	
+8C107A43	Stop saving?	
+8C107E24	Tomoyo	
+8C107E2B	Sakura	
+8C107E32	Cerberus	
+8C107E3D	Syaoran	
+8C107E48	Yukito	
+8C107E5F	Controllers 1 and 2 were disconnected.\nPlease reconnect them.	
+8C107E9D	Controller 1 was disconnected.\nPlease reconnect it.	
+8C107ED7	Controller 2 was disconnected.\nPlease reconnect it.	
+8C107F11	1P Pause	
+8C107F1B	2P Pause	
+8C107F25	A controller is disconnected, or\n$1 is being checked.	
+8C107F65	Clear!	
+8C107F72	Bonus	puzzle game
+8C107F7B	Combo	
+8C107F82	%d pts	
+8C107F8C	All Clear Bonus!!	
+8C107FA1	1000 pts	
+8C107FB4	Score	
+8C107FCF	Time	
+8C107FD6	Wins	
+8C107FE0	Next	
+8C1081F7	Keep playing?	
+8C108226	Press START	
+8C108245	1 Player	
+8C108254	2 Players	
+8C108263	Back	
+8C108276	Tomoyo-chan	
+8C108283	Sakura-chan	
+8C108290	Kero-chan	
+8C10829B	Syaoran-kun	
+8C1082AA	Yukito	
+8C108342	Time Attack Ranking	
+8C10835B	Name      Time      Chara	column headings
+8C10838F	VS Ranking	
+8C10839E	Name  Streak  Score  Chara	column headings
+8C1083D4	Name Entry	
+8C1083E5	VS Ranking	
+8C1083F2	Streak	
+8C108400	Score	
+8C10840C	Time Ranking	
+8C10842C	Clear Time	
+8C108440	Game Over	
+8C10844F	Game Clear	
+8C10845E	Here comes a challenger!	Kero
+8C10846D	Tomoyo	
+8C108474	Sakura	
+8C10847B	Cerberus	
+8C108486	Syaoran	
+8C108491	Special Stage	
+8C1084A4	Stage %d	
+8C1084AF	Let's begin~!	Kero
+8C1084C1	Press START to return to the title	
+8C1084E6	Snack Hunter Kero-chan DX	
+8C108501	How to Play	
+8C108510	Now I'll explain how to play.	
+8C108533	Move the blocks falling from above\nand feed snacks to Kero-chan.	
+8C108584	Press left/right on the D-pad to move\nblocks, A to rotate them left and\nB to rotate them right.	
+8C1085ED	Also, press down on the D-pad\nto drop them quickly.	
+8C108625	Matching snacks link up when they\ntouch above, below, left or right.	
+8C108665	Drop Kero-chan onto a snack and he\neats every snack linked to it.	
+8C1086AD	Clocks vanish after a little while.	
+8C1086D2	Kero-chan can't eat if you drop\nhim on top.	
+8C1086FC	Link matching snacks into a square\nand they become a big snack -\na chance for a chain!!	
+8C10875B	Every snack linked to matching\nsnacks around a big snack\nchains together.	
+8C1087B4	If the blocks pile up to the exit\nin the middle, it's game over.	
+8C1087F4	Demo Play	
+8C1087FF	Kero-cha	"Kero-chaaan Check!!" shown in two parts
+8C10880D	aan Check!!	
+8C10881C	Kero-chaaan Check!!	
+8C1088C0	Controller 1	(Dreamcast: port A socket 1)
+8C1088D8	Stage 1	
+8C1088E3	Stage 2	
+8C1088EE	Stage 3	
+8C1088F9	SP Stage	
+8C108904	--------	
+8C108915	Now loading.	
+8C108942	Oh my, are you sure you want\nto throw this video away?	
+8C108BFC	Movie data	
+8C108F6D	Movie data	
+8C1096E5	Stage data	
+8C109BA1	Stage data	
+8C109F44	When you play, please keep\nthe room bright and sit as\nfar from the TV as you can.\nAnd now and then,\ndon't forget to take a break.\n	Tomoyo's notice at boot
+8C10A16C	Staff	credits
+8C10A176	Director	
+8C10A183	Takahiro Kakizawa	
+8C10A196	Assistant Producers	
+8C10A1B1	Jun Taniguchi	
+8C10A1C4	Hirotaka Machida	
+8C10A1D5	Programmers	
+8C10A1E2	Takashi Yano	
+8C10A1EF	Daisuke Yamaura	
+8C10A202	Hirokazu Saito	
+8C10A215	Designers	
+8C10A220	Nobuhiro Morishita	
+8C10A233	Shugo Kudo	
+8C10A244	Takaya Hirota	
+8C10A253	Jun Saito	
+8C10A264	Sound	
+8C10A26D	Taihei Sato	
+8C10A27E	Cast	
+8C10A287	Junko Iwao (Tomoyo Daidouji)	
+8C10A2AE	Aya Hisakawa (Cerberus)	
+8C10A2CD	Sakura Tange (Sakura Kinomoto)	
+8C10A2F2	Motoko Kumai (Li Syaoran)	
+8C10A315	Megumi Ogata (Yukito Tsukishiro)	
+8C10A33A	Original Work	
+8C10A34E	Opening theme "Catch You Catch Me"	
+8C10A383	Lyrics & music: Komi Hirose	
+8C10A3A6	Arrangement: Akimitsu Honma, Komi Hirose	
+8C10A3D3	Vocals: Gumi	
+8C10A3DE	Ending theme "When I'm With You"	
+8C10A403	Lyrics: Kyoko Matsumiya	
+8C10A41E	Music: Fuminori Iwasaki	
+8C10A43F	Vocals: Sakura Tange, Junko Iwao	
+8C10A472	Special Thanks	
+8C10A485	Kodansha	
+8C10A492	NHK Software	
+8C10A4A5	NHK Enterprises 21	
+8C10A4C0	Madhouse	
+8C10A4CD	Starboard Music	
+8C10A4E6	Victor Entertainment	
+8C10A4FF	Techno Sound	
+8C10A50E	ARIKA	
+8C10A515	Aoni Production	
+8C10A52A	Ichiro Mihara (ARIKA)	
+8C10A545	Ikuo Ishizaka (SEGA)	
+8C10A55E	Executive Producer	
+8C10A57D	Kenji Sasaki	
+8C10A58E	Producer	
+8C10A59D	〒CLAMP / Kodansha / NEP21	〒 = the font's © cell
+8C10A940	No autosave space was found on\n$1.\nPress the A button when you're ready.	
+8C10AA81	For you, who played all the way\nto the end, we've prepared a\nbonus mini-game. Please enjoy it!	
+8C10AAE8	For you, who've cleared this far,\nwe've prepared a lovely stage.\nPlease enjoy it!	
+8C10AB45	Giving up on autosave.	
+8C0F68B9	%~	result line "<ordinal>めの<item><ending>": the ending piece (~ lines) gives the English, %1 = ordinal, %2 = item
+~8C0F68C4	Got the %1\n%2!	result ending piece (%1 ordinal, %2 item)
+~8C0F68D2	Couldn't get the\n%1 %2...	result ending piece
+8C0F68E6	You got the\n%1!	secret reward: "%sを てにいれたで！"
+8C0F9578	 %2 %1 	load/save screen title: " <data> の <Load/Save> "
