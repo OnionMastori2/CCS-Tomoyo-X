@@ -22,7 +22,7 @@ import argparse, os, re, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sh4'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import analyze
-from lift import lift, Unsupported
+from lift import lift, fix_fpu, fix_fpu64, Unsupported
 
 
 # The game C library's setjmp (8C085860); its longjmp (8C085640) is native (runtime/sh4rt.c).
@@ -65,10 +65,65 @@ class Emitter:
 
     def lift_one(self, ins):
         try:
-            return lift(ins, self.img)
+            k = self.fconst.get(ins.pc)
+            if k is not None: return [f'FRI({ins.rn if ins.rn is not None else int(ins.mn.rsplit("fr", 1)[1])}) = 0x{k:08X}u;']
+            r = lift(ins, self.img)
+            if self.szmode is not None: return [(fix_fpu64 if self.szmode.get(ins.pc) else fix_fpu)(l) for l in r]
+            return [fix_fpu(l) for l in r] if self.fixed_fpu else r
         except (Unsupported, KeyError, IndexError, ValueError) as e:
             self.unsupported[ins.mn.split()[0]] = ins.mn
             return [f'/* UNSUPPORTED: {ins.mn} */']
+
+    def float_constants(self, f, pcs):
+        """`mova pool,r0 ; fmov.s @r0,frN` loads a literal: {pc of the fmov.s: value}."""
+        targets = {t for i in f.insns.values() if i.kind in ('br', 'cbr') for t in [i.target]}
+        for _, _, ent in f.switches: targets.update(ent)
+        out, r0, prev = {}, None, None
+        kill = False                      # r0 dies after the delay slot of a call
+        for pc in pcs:
+            i = f.insns[pc]
+            if pc in targets or (prev is not None and pc != prev + 2): r0, kill = None, False
+            if i.mn.startswith('mova'): r0 = i.pcload
+            elif r0 is not None and i.mn.startswith('fmov.s @r0,fr') and not r0 & 3 and self.img.ok(r0, 4): out[pc] = self.img.u32(r0)
+            elif re.search(r'(,|\b)r0$', i.mn) or '@r0+' in i.mn or '@-r0' in i.mn or 'r0_bank' in i.mn or i.mn.split()[0] in ('dt', 'movt') : r0 = None
+            if kill: r0, kill = None, False
+            if i.kind in ('call', 'icall', 'bsrf', 'ijmp', 'braf', 'ret', 'rte', 'br', 'trap'): kill = True
+            prev = pc
+        return out
+
+    def fpu_modes(self, f):
+        """For a function that switches 64-bit moves on and off with fschg: {pc: 0 or 1},
+        FPSCR.SZ at each instruction, starting from the ABI's 0. None if it can't be told
+        (fpscr written, banks switched, two ways in with different modes, a call made with
+        it on)."""
+        ins = f.insns
+        if any('frchg' in i.mn or i.mn.endswith(',fpscr') for i in ins.values()): return None
+        switches = {pc: ent for pc, _, ent in f.switches}
+        mode, todo = {}, [(f.entry, 0)]
+        while todo:
+            pc, m = todo.pop()
+            if pc not in ins: continue
+            if pc in mode:
+                if mode[pc] != m: return None
+                continue
+            mode[pc] = m
+            i = ins[pc]
+            m ^= i.mn.startswith('fschg')
+            nxt = pc + 2
+            if i.delay:
+                if ins.get(nxt) is None or mode.get(nxt, m) != m: return None
+                mode[nxt] = m
+                m ^= ins[nxt].mn.startswith('fschg')
+                nxt += 2
+            k = i.kind
+            if k in ('call', 'icall', 'bsrf', 'trap') and m: return None
+            if k in ('cbr', 'br') and i.target not in f.tails: todo.append((i.target, m))
+            elif k == 'br' and m: return None                         # tail call
+            if k in ('ijmp', 'braf'):
+                if pc in switches: todo += [(t, m) for t in switches[pc]]
+                elif m: return None
+            if k not in ('br', 'ijmp', 'braf', 'ret', 'rte'): todo.append((nxt, m))
+        return mode
 
     def emit_function(self, f):
         e = f.entry
@@ -79,6 +134,11 @@ class Emitter:
                     f'    {n}(c);', '    SH4_RET;', '}']
         insns = f.insns
         pcs = sorted(insns)
+        self.fixed_fpu = not any('fschg' in i.mn or 'frchg' in i.mn or i.mn.endswith(',fpscr') for i in insns.values())
+        self.szmode = None if self.fixed_fpu else self.fpu_modes(f)
+        if self.szmode is not None: self.fixed_fpu = True; self.stats['followed_fschg'] = self.stats.get('followed_fschg', 0) + 1
+        self.fconst = self.float_constants(f, pcs) if self.szmode is None and self.fixed_fpu else {}
+        if self.fixed_fpu: self.stats['fixed_fpu'] = self.stats.get('fixed_fpu', 0) + 1
         switches = {pc: entries for pc, table, entries in f.switches}
         slots = set()
         for pc in pcs:
@@ -123,7 +183,7 @@ class Emitter:
 
         text = [f'/* {e:08X}' + (f'  {self.sym[e]}' if e in self.sym else '') +
                 f'  ({len(insns)} insns, seed: {f.how}) */',
-                f'void SH4_CALL {fname(e)}(Sh4Ctx *c)', '{', '    (void)c;', f'    SH4_ENTER(0x{e:08X}u);']
+                f'void SH4_CALL {fname(e)}(Sh4Ctx *c)', '{', '    (void)c;', f'    SH4_ENTER(0x{e:08X}u);'] + (['    SH4_FPU_FIXED(c);'] if self.fixed_fpu else [])
         for pc, line in out:
             if line is None:
                 if pc in need_label:
@@ -240,6 +300,29 @@ def load_symbols(path):
             if len(p) > 1 and p[1]: sym[int(p[0], 16)] = p[1]
     return sym
 
+def load_kept(path):
+    """Entries whose second column is `keep`: called only from native code, never pruned."""
+    return [int(l.split('\t')[0], 16) for l in open(path, encoding='utf-8') if l.split('\t')[1:2] == ['keep']] if path else []
+
+def reachable(img, funcs, natives, roots=()):
+    """Functions reachable from the entry point: calls, code addresses in literal pools
+    of reachable functions, and every code address in the data."""
+    code, pools = set(), set()
+    for f in funcs.values(): code |= set(f.insns); pools |= f.pools
+    q, live = [img.base] + [r for r in roots if r in funcs], set()
+    for off in range(0, len(img.d) - 3, 4):
+        a = img.base + off
+        if a not in code and a not in pools and img.u32(a) in funcs: q.append(img.u32(a))
+    while q:
+        e = q.pop()
+        if e in live: continue
+        live.add(e)
+        if e in natives: continue
+        f = funcs[e]
+        q += [t for t in f.calls | f.tails | {v for _, v in f.consts} if t in funcs]
+        q += [v for v in (img.u32(p) for p in f.pools if not p & 3 and img.ok(p, 4)) if v in funcs]
+    return live
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('bin'); ap.add_argument('outdir')
@@ -247,6 +330,8 @@ def main():
     ap.add_argument('--natives', help='symbols/native.tsv: functions replaced by native C')
     ap.add_argument('--entries', help='extra function entries (first column of a TSV, e.g. symbols/manual.tsv)')
     ap.add_argument('--hooks', help='symbols/hooks.tsv: functions wrapped by a native hook that calls the original')
+    ap.add_argument('--prune', action='store_true', help='leave out functions nothing refers to (unused library code)')
+    ap.add_argument('--alt', help='second version of the executable (the English patch): functions that differ are emitted twice and chosen at run time by g_alt')
     a = ap.parse_args()
     img = analyze.Image(open(a.bin, 'rb').read(), 0x8C010000)
     funcs = analyze.run(img, 0x8C010000, analyze.load_entries(a.entries))
@@ -256,10 +341,34 @@ def main():
     em.natives = natives
     hooks = load_natives(a.hooks)      # same format: address -> native hook(c, original)
     os.makedirs(a.outdir, exist_ok=True)
+    base_funcs = funcs
+    alt_body, diff, only_alt = {}, set(), set()
+    if a.alt:
+        ai = analyze.Image(open(a.alt, 'rb').read(), 0x8C010000)
+        af = {e: f for e, f in analyze.run(ai, 0x8C010000, analyze.load_entries(a.entries)).items() if not f.bad}
+        union = dict(af); union.update(funcs)          # which calls are direct must not depend on the version
+        em.funcs = union
+        ea = Emitter(ai, union, sym); ea.natives = natives
+        def norm(t): return [re.sub(r'seed: \w+', '', l) for l in t]
+        for e, f in af.items():
+            t = ea.emit_function(f)
+            if e not in funcs: only_alt.add(e); alt_body[e] = t
+            elif norm(t) != norm(em.emit_function(funcs[e])): diff.add(e); alt_body[e] = t
+        em.stats = {k: 0 for k in em.stats}; em.entry_not_first = 0
+        funcs = union
+    if a.prune:
+        live = set()
+        # each version with its own functions: a changed function (or a table that replaced
+        # code in the English patch) can lead somewhere the other version doesn't
+        live |= reachable(img, base_funcs, natives, load_kept(a.entries))
+        if a.alt: live |= reachable(ai, af, natives, load_kept(a.entries))
+        em.funcs = funcs = {e: f for e, f in funcs.items() if e in live}
+        if a.alt: diff &= live; only_alt &= live
+        em.stats['pruned'] = len(union if a.alt else {}) - len(funcs)
     entries = sorted(funcs)
     with Out(os.path.join(a.outdir, 'funcs.h')) as h:
         h.write('/* Generated by tools/recomp/recomp.py - do not edit. */\n#ifndef FUNCS_H\n#define FUNCS_H\n')
-        h.write('#include "sh4rt.h"\n')
+        h.write('#include "sh4rt.h"\nextern int g_alt;   /* 1 = running the --alt executable (English) */\n')
         for a_, n in sorted(natives.items()):
             h.write(f'void {n}(Sh4Ctx *c);  /* native for {a_:08X} */\n')
         for a_, n in sorted(hooks.items()):
@@ -276,7 +385,15 @@ def main():
         with Out(path) as o:
             o.write('/* Generated by tools/recomp/recomp.py - do not edit. */\n#include "funcs.h"\n\n')
             for e in chunk:
-                lines = em.emit_function(funcs[e])
+                if e in only_alt: lines = alt_body[e]
+                else: lines = em.emit_function(funcs[e])
+                if e in diff:
+                    sig = f'void SH4_CALL {fname(e)}(Sh4Ctx *c)'
+                    other = alt_body[e]
+                    lines[lines.index(sig)] = f'static void SH4_CALL {fname(e)}_base(Sh4Ctx *c)'
+                    other[other.index(sig)] = f'static void SH4_CALL {fname(e)}_alt(Sh4Ctx *c)'
+                    lines += ['', '/* the English version of this function */'] + other + ['', sig,
+                              '{', f'    if (g_alt) {fname(e)}_alt(c); else {fname(e)}_base(c);', '}']
                 if e in hooks and e not in natives:
                     # Hooked (README §5.4): the recompiled body becomes f_X_orig, and f_X
                     # calls the native hook, which may change the arguments and calls it.
@@ -287,6 +404,9 @@ def main():
                 total_lines += len(lines)
                 o.write('\n'.join(lines) + '\n\n')
         nfiles += 1
+    for f in os.listdir(a.outdir):         # files left from a run that needed more of them
+        m = re.fullmatch(r'funcs_(\d+)\.c', f)
+        if m and int(m[1]) >= nfiles: os.remove(os.path.join(a.outdir, f))
     with Out(os.path.join(a.outdir, 'functab.c')) as o:
         o.write('/* Generated by tools/recomp/recomp.py - do not edit. */\n#include "funcs.h"\n\n')
         o.write('typedef struct { uint32_t addr; Sh4Fn fn; } Sh4FnEntry;\n')
@@ -298,6 +418,7 @@ def main():
     missing = sorted(set(natives) - set(funcs))
     rep = [f'functions      {len(entries)}', f'native         {len(natives)}' + (f' (not function entries: {", ".join("%08X" % m for m in missing)})' if missing else ''), f'C files        {nfiles} (+ functab.c, funcs.h)',
            f'C lines        {total_lines}'] + [f'{k:14} {v}' for k, v in em.stats.items()]
+    if a.alt: rep.append(f'alt version    {len(diff)} functions differ, {len(only_alt)} only in it: ' + ' '.join('%08X' % e for e in sorted(diff)))
     rep.append(f'hooked         {len(hooks)}')
     rep.append(f'entry not first {getattr(em, "entry_not_first", 0)} (start with a goto to the entry)')
     rep.append(f'unsupported    {len(em.unsupported)}: ' + ', '.join(sorted(em.unsupported.values())))

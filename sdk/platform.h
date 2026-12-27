@@ -6,6 +6,7 @@
 extern "C" {
 #endif
 
+void plat_idle(void);                                /* the guest is only waiting: let others run a moment */
 void plat_wait_vblank(void);      /* block until the next vertical blank */
 unsigned long plat_rtc_seconds(void);   /* local time, seconds since 1950-01-01 (Dreamcast RTC format) */
 

@@ -33,6 +33,7 @@ typedef struct {
     uint8_t alpha_test;     /* discard texels with alpha below this (0 = off) */
     uint8_t fog;            /* blend toward fog_color by the vertices' fog factor (spec alpha: 255 none, 0 full) */
     uint32_t fog_color;     /* RGB */
+    unsigned gid;           /* the same number: the same state */
 } RStrip;
 
 typedef struct {
@@ -42,11 +43,11 @@ typedef struct {
     uint8_t  alpha_ref;     /* punch-through reference */
 } RFrame;
 
-/* Back-end texture hooks: make a texture from w*h ARGB8888 texels; release one. */
+/* Back-end texture hooks: make a texture from w*h texels; release one. */
 typedef struct {
-    /* argb: w*h ARGB8888, row-major. store: the precision the source has, so the
-     * back-end can keep it at 16 bits (RTEX_*); the pixels are always given as 8888. */
-    void *(*create)(int w, int h, const uint32_t *argb, int store);
+    /* px: w*h texels, row-major, in the format `store` says (the precision the source
+     * has): RTEX_8888 32 bits each, the others 16. */
+    void *(*create)(int w, int h, const void *px, int store);
     void  (*destroy)(void *tex);
 } RTexHooks;
 
@@ -56,7 +57,9 @@ const RFrame *render_build(const TaFrame *ta);   /* valid until the next call */
 
 /* Statistics of the last render_build. */
 typedef struct {
-    unsigned strips, verts, textures_used, textures_decoded, cache_entries;
+    unsigned groups;                      /* runs of strips with one state (draw calls), opaque and translucent */
+    unsigned strips, verts, clipped, textures_used, textures_decoded, cache_entries;
+    unsigned long frame_bytes;            /* textures this frame draws with */
     unsigned long cache_bytes;            /* back-end texture memory held by the cache */
     unsigned evictions, create_failures;  /* running totals */
 } RStats;

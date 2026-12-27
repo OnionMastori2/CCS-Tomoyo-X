@@ -1,5 +1,6 @@
 /* render.c - TA lists to draw calls and textures (see render.h). */
 #include <string.h>
+#include <xmmintrin.h>            /* arithmetic by intrinsics: see runtime/sh4rt.h */
 #include <stdlib.h>
 #include "sh4rt.h"
 #include "render.h"
@@ -13,7 +14,7 @@ extern uint32_t g_vram_ver[];            /* per 4 KB page, bumped on every write
 #define PVR(off) g_pvrregs[(off) / 4]
 
 static RTexHooks s_hooks;
-static RVertex s_v[TA_MAX_VERTS];
+static RVertex *s_v;                    /* the TA frame's own vertices, converted in place (sdk/ta.h) */
 static RStrip  s_s[TA_MAX_STRIPS];
 static RFrame  s_f;
 static RStats  s_stats;
@@ -72,6 +73,15 @@ static uint32_t twiddle(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     for (k = 0; (1u << k) < m; k++)
         idx |= (((y >> k) & 1u) << (2 * k)) | (((x >> k) & 1u) << (2 * k + 1));
     return tile * m * m + idx;
+}
+/* The same by table for a whole texture: index = s_twx[x] + s_twy[y]. Bit by bit for every
+ * texel, a new 512x512 texture held a frame up for several frames' time. */
+static uint32_t s_twx[1024], s_twy[1024];
+static void twiddle_tables(uint32_t w, uint32_t h)
+{
+    uint32_t i;
+    for (i = 0; i < w; i++) s_twx[i] = twiddle(i, 0, w, h);
+    for (i = 0; i < h; i++) s_twy[i] = twiddle(0, i, w, h);
 }
 static uint32_t log2u(uint32_t v) { uint32_t k = 0; while ((1u << k) < v) k++; return k; }
 static uint8_t  vram8(uint32_t a)  { return g_vram[a & 0x7FFFFF]; }
@@ -139,6 +149,74 @@ static void decode(uint32_t tcw, uint32_t tsp, uint32_t w, uint32_t h)
                     out[y * w + x] = (x & 1) ? o1 : o0;
                 } else out[y * w + x] = conv16((int)fmt, vram16(a));
             }
+    }
+}
+
+/* The usual formats straight to 16 bits, as the Dreamcast stores them (565, 1555, 4444 are
+ * the same on the Xbox): direct, codebook and palettised. 0 = none of those. */
+static uint32_t tex_bytes(uint32_t tcw, uint32_t w, uint32_t h);
+static int decode16(uint32_t tcw, uint32_t w, uint32_t h, uint16_t *out)
+{
+    uint32_t fmt = (tcw >> 27) & 7, vq = (tcw >> 30) & 1, mip = (tcw >> 31) & 1;
+    uint32_t base = (tcw & 0x1FFFFF) << 3, x, y, k = log2u(w);
+    int pal = fmt == 5 || fmt == 6;
+    if (fmt == 3 || fmt == 4 || (pal && (vq || (PVR(0x108) & 3) == 3)) || w > 1024 || h > 1024) return 0;
+    if (base + tex_bytes(tcw, w, h) + 16 > 0x800000u) return 0;      /* could wrap at the end of VRAM */
+    if (pal) {
+        uint16_t c[256];
+        uint32_t first = fmt == 5 ? ((tcw >> 21) & 63) * 16 : ((tcw >> 25) & 3) * 256;
+        const uint8_t *src;
+        if (mip) base += fmt == 5 ? (3 + ((1u << (2 * k)) - 1) / 3) / 2 : (3 + ((1u << (2 * k)) - 1) / 3);
+        src = g_vram + base;
+        for (x = 0; x < (fmt == 5 ? 16u : 256u); x++) c[x] = (uint16_t)PVR(0x1000 + 4 * ((first + x) & 1023));
+        twiddle_tables(w, h);
+        for (y = 0; y < h; y++, out += w) {
+            uint32_t ty = s_twy[y];
+            if (fmt == 6) for (x = 0; x < w; x++) out[x] = c[src[ty + s_twx[x]]];
+            else for (x = 0; x < w; x++) { uint32_t t = ty + s_twx[x]; out[x] = c[(src[t >> 1] >> ((t & 1) * 4)) & 15]; }
+        }
+        return 1;
+    }
+    if (vq) {
+        const uint16_t *book = (const uint16_t *)(g_vram + base);
+        const uint8_t *idx = g_vram + base + 2048;
+        if (mip) idx += k ? 1 + ((1u << (2 * (k - 1))) - 1) / 3 : 0;
+        twiddle_tables(w / 2, h / 2);
+        for (y = 0; y < h; y++, out += w) {
+            uint32_t ty = s_twy[y >> 1], sub = y & 1;
+            for (x = 0; x < w; x += 2) {
+                const uint16_t *b = book + idx[ty + s_twx[x >> 1]] * 4u;
+                out[x] = b[sub]; out[x + 1] = b[2 + sub];
+            }
+        }
+        return 1;
+    }
+    if (mip) base += (3 + ((1u << (2 * k)) - 1) / 3) * 2;
+    if (!((tcw >> 26) & 1)) {
+        const uint16_t *src = (const uint16_t *)(g_vram + base);
+        twiddle_tables(w, h);
+        for (y = 0; y < h; y++, out += w) {
+            const uint16_t *row = src + s_twy[y];
+            for (x = 0; x < w; x++) out[x] = row[s_twx[x]];
+        }
+    } else {
+        uint32_t stride = ((tcw >> 25) & 1) ? (PVR(0xE4) & 31) * 32 : w;
+        if (base + (h * stride + w) * 2 > 0x800000u) return 0;
+        for (y = 0; y < h; y++, out += w) memcpy(out, g_vram + base + y * stride * 2, w * 2);
+    }
+    return 1;
+}
+/* 8888 texels in place to a 16-bit format. */
+static void narrow(uint32_t *px, uint32_t n, int store)
+{
+    uint16_t *o = (uint16_t *)px;
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        uint32_t c = px[i], v;
+        if (store == RTEX_1555) v = ((c >> 31) << 15) | ((c >> 9) & 0x7C00) | ((c >> 6) & 0x03E0) | ((c >> 3) & 0x001F);
+        else if (store == RTEX_565) v = ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F);
+        else v = ((c >> 16) & 0xF000) | ((c >> 12) & 0x0F00) | ((c >> 8) & 0x00F0) | ((c >> 4) & 0x000F);
+        o[i] = (uint16_t)v;
     }
 }
 
@@ -252,7 +330,10 @@ static void *texture_for(uint32_t tcw, uint32_t tsp)
             if (!s_scratch) { s_scratch_n = 0; return 0; }
         }
         while (s_live_bytes + need > s_budget && evict_lru()) {}
-        decode(tcw, tsp, w, h);
+        if (store == RTEX_8888 || !decode16(tcw, w, h, (uint16_t *)s_scratch)) {
+            decode(tcw, tsp, w, h);
+            if (store != RTEX_8888) narrow(s_scratch, w * h, store);
+        }
 #if !defined(_XBOX)
         {
             if (getenv("CCS_TRACE_TEX"))
@@ -297,25 +378,51 @@ static uint8_t zfunc(uint32_t isp)
  * their average depth; the sort is stable so flat 2D layers at one depth keep their
  * order. Fully transparent texels are discarded (alpha test > 0) so they write no
  * depth over what is drawn after them. */
-static float s_key[TA_MAX_STRIPS];
-static void sort_trans(int from, int to)
+typedef struct { int32_t key; int idx; } SortKey;      /* key: a positive float's bits, which sort like the number */
+static SortKey s_ka[TA_MAX_STRIPS], s_kb[TA_MAX_STRIPS];
+/* Put strip from + a[i].idx at from + i, in place, cycle by cycle (a is used up). */
+static void permute(int from, int n, SortKey *a)
 {
-    int i, j;
-    for (i = from; i < to; i++) {                    /* key: average z (0 near .. 1 far) */
-        const RStrip *s = &s_s[i];
-        float sum = 0;
-        int k;
-        for (k = 0; k < s->count; k++) sum += s_v[s->first + k].z;
-        s_key[i] = s->count ? sum / (float)s->count : 0;
-    }
-    for (i = from + 1; i < to; i++) {                /* insertion sort, far first, stable */
-        RStrip t = s_s[i];
-        float kt = s_key[i];
-        for (j = i - 1; j >= from && s_key[j] < kt; j--) { s_s[j + 1] = s_s[j]; s_key[j + 1] = s_key[j]; }
-        s_s[j + 1] = t; s_key[j + 1] = kt;
+    int i;
+    for (i = 0; i < n; i++) {
+        int j = i;
+        RStrip t;
+        if (a[i].idx < 0 || a[i].idx == i) { a[i].idx = -1; continue; }
+        t = s_s[from + i];
+        for (;;) {
+            int src = a[j].idx;
+            a[j].idx = -1;
+            if (src == i) { s_s[from + j] = t; break; }
+            s_s[from + j] = s_s[from + src];
+            j = src;
+        }
     }
 }
 
+static void sort_trans(int from, int to)
+{
+    int n = to - from, i, k, w, sorted = 1;
+    SortKey *a = s_ka, *b = s_kb;
+    for (i = 0; i < n; i++) {                        /* key: average z (0 near .. 1 far) */
+        const RStrip *s = &s_s[from + i];
+        __m128 sum = _mm_setzero_ps();
+        a[i].key = 0; a[i].idx = i;
+        for (k = 0; k < s->count; k++) sum = _mm_add_ss(sum, _mm_load_ss(&s_v[s->first + k].z));
+        if (s->count) _mm_store_ss((float *)&a[i].key, _mm_div_ss(sum, _mm_cvtsi32_ss(_mm_setzero_ps(), s->count)));
+        if (i && a[i - 1].key < a[i].key) sorted = 0;
+    }
+    if (sorted) return;
+    for (w = 1; w < n; w *= 2) {                     /* merge sort, far first, stable */
+        for (i = 0; i < n; i += 2 * w) {
+            int l = i, m = i + w < n ? i + w : n, r = m, e = i + 2 * w < n ? i + 2 * w : n, o = i;
+            while (l < m && r < e) b[o++] = a[l].key >= a[r].key ? a[l++] : a[r++];
+            while (l < m) b[o++] = a[l++];
+            while (r < e) b[o++] = a[r++];
+        }
+        { SortKey *t = a; a = b; b = t; }
+    }
+    permute(from, n, a);
+}
 
 /* ---- fog -------------------------------------------------------------------------
  * TSP bits 22-23: 0 = look-up table, 1 = per vertex (offset colour's alpha),
@@ -333,21 +440,33 @@ static float fog_density(void)
     while (e < 0) { m *= 0.5f; e++; }
     return m;
 }
+static uint32_t fog_step(uint32_t zi)      /* zi: the bits of FOG_DENSITY x w */
+{
+    uint32_t ent, a, b;
+    if ((int32_t)zi < 0x3F800000 || zi > 0x7F800000u) zi = 0x3F800000u;             /* 1 <= z < 256: exponent and */
+    if (zi > 0x437FFFFFu) zi = 0x437FFFFFu;                                          /* 4 bits of the mantissa */
+    ent = PVR(0x200 + 4 * ((zi >> 19) - (127u << 4))) & 0xFFFF;
+    a = (ent >> 8) & 0xFF; b = ent & 0xFF;          /* this step and the next: interpolate */
+    zi &= 0x7FFFFu;
+    return (a * (0x80000u - zi) + b * zi + 0x40000u) >> 19;
+}
 static uint32_t fog_table_at(float w, float den)
 {
-    float z = den * w, frac;
-    int ex = 0, idx;
-    uint32_t ent, a, b;
-    if (!(z >= 1.0f)) z = 1.0f;
-    if (z > 255.999f) z = 255.999f;
-    while (z >= 2.0f) { z *= 0.5f; ex++; }          /* z = mantissa in [1,2) */
-    frac = (z - 1.0f) * 16.0f;
-    idx = ex * 16 + (int)frac;
-    if (idx > 127) idx = 127;
-    ent = PVR(0x200 + 4 * (uint32_t)idx) & 0xFFFF;
-    a = (ent >> 8) & 0xFF; b = ent & 0xFF;          /* this step and the next: interpolate */
-    frac -= (float)(int)frac;
-    return (uint32_t)((float)a + ((float)b - (float)a) * frac + 0.5f);
+    float z;
+    uint32_t zi;
+    _mm_store_ss(&z, _mm_mul_ss(_mm_load_ss(&w), _mm_load_ss(&den)));
+    memcpy(&zi, &z, 4);
+    return fog_step(zi);
+}
+
+/* A table with one value all through (fog not in use) needs no look-ups: that value, else -1. */
+static int fog_table_flat(void)
+{
+    uint32_t e = PVR(0x200) & 0xFFFF;
+    int i;
+    if ((e >> 8) != (e & 0xFF)) return -1;
+    for (i = 1; i < 128; i++) if ((PVR(0x200 + 4 * (uint32_t)i) & 0xFFFF) != e) return -1;
+    return (int)(e & 0xFF);
 }
 
 /* ---- background plane ---------------------------------------------------------
@@ -374,7 +493,7 @@ static int background(int *pns, int *pnv)
     float x[3], y[3], u[3], v[3];
     uint32_t col[3], ofs[3];
     int i, textured, offset, uv16, k;
-    if (*pns >= TA_MAX_STRIPS || *pnv + 4 > TA_MAX_VERTS) return 0;
+    if (*pns >= TA_MAX_STRIPS || *pnv > TA_MAX_VERTS) return 0;
     isp = vram32p(base); tsp = vram32p(base + 4); tcw = vram32p(base + 8);
     textured = (isp >> 25) & 1; offset = (isp >> 24) & 1; uv16 = (isp >> 22) & 1;
     a = base + 12 + (t & 7) * stride;
@@ -453,27 +572,258 @@ static int background(int *pns, int *pnv)
     return 1;
 }
 
+/* ---- safe geometry ---------------------------------------------------------------
+ * Some of the game's shapes reach the TA with positions that aren't numbers (a scale or
+ * direction of 0/0) or hugely far off the screen (points just in front of the camera,
+ * objects that fly away for good). The PowerVR draws only what falls on its tiles and
+ * doesn't mind; a D3D GPU can draw garbage or hang on them. So strips with such vertices
+ * are rebuilt here: triangles with a bad vertex or wholly beside the screen are left out,
+ * the others are cut at a margin around it. What is on the screen stays the same. The new
+ * vertices go after the frame's; strips without a problem (nearly all) aren't touched. */
+#define GX0 (-1024.0)
+#define GX1 (1664.0)
+#define GY0 (-1024.0)
+#define GY1 (1504.0)
+int g_render_noclip;                      /* test host only: draw the strips as the game sent them */
+static uint32_t fbits(const float *f) { uint32_t u; memcpy(&u, f, 4); return u; }
+#define FINITE(f) ((fbits(&(f)) & 0x7F800000u) != 0x7F800000u)
+/* Which sides of the screen is a vertex beyond? (0x44200000 = 640, 0x43F00000 = 480) */
+static uint32_t beyond(const RVertex *v)
+{
+    int32_t x = (int32_t)fbits(&v->x), y = (int32_t)fbits(&v->y);
+    return (uint32_t)(x < 0) | (uint32_t)(x > 0x44200000) << 1 | (uint32_t)(y < 0) << 2 | (uint32_t)(y > 0x43F00000) << 3;
+}
+static int vert_ok(const RVertex *v) { return FINITE(v->x) && FINITE(v->y) && FINITE(v->z) && FINITE(v->rhw) && FINITE(v->u) && FINITE(v->v); }
+/* For every vertex of every frame, so by whole numbers where possible (0x44800000 = 1024). z is
+ * always fine if rhw is. */
+static int vert_near(const RVertex *v)
+{
+    if (!((fbits(&v->x) & 0x7FFFFFFFu) < 0x44800000u && (fbits(&v->y) & 0x7FFFFFFFu) < 0x44800000u) &&
+        !(v->x >= GX0 && v->x <= GX1 && v->y >= GY0 && v->y <= GY1)) return 0;      /* false for NaN */
+    return FINITE(v->rhw) && FINITE(v->u) && FINITE(v->v);
+}
+static uint32_t mix_color(uint32_t a, uint32_t b, double t)
+{
+    uint32_t r = 0; int c;
+    for (c = 0; c < 32; c += 8) {
+        double m = (double)((a >> c) & 255) * (1 - t) + (double)((b >> c) & 255) * t;
+        r |= (uint32_t)(m + 0.5) << c;
+    }
+    return r;
+}
+static double side(const RVertex *v, int e)      /* >= 0: inside edge e */
+{
+    switch (e) { case 0: return v->x - GX0; case 1: return GX1 - v->x; case 2: return v->y - GY0; default: return GY1 - v->y; }
+}
+static void cut(RVertex *o, const RVertex *a, const RVertex *b, int e, double da, double db)
+{
+    double t = da / (da - db), w = (double)a->rhw * (1 - t) + (double)b->rhw * t, p = w > 0 ? t * b->rhw / w : t;   /* p: perspective-correct */
+    o->x = (float)(a->x * (1 - t) + b->x * t); o->y = (float)(a->y * (1 - t) + b->y * t);
+    if (e == 0) o->x = (float)GX0; else if (e == 1) o->x = (float)GX1; else if (e == 2) o->y = (float)GY0; else o->y = (float)GY1;
+    o->z = (float)(a->z * (1 - t) + b->z * t); o->rhw = (float)w;
+    o->u = (float)(a->u * (1 - p) + b->u * p); o->v = (float)(a->v * (1 - p) + b->v * p);
+    o->color = mix_color(a->color, b->color, p); o->spec = mix_color(a->spec, b->spec, p);
+}
+/* Rebuild strip s; *pnv = vertices in use. */
+static void safe_strip(RStrip *s, int *pnv)
+{
+    int first = *pnv, nv = first, t, i, e;
+    for (t = 0; t + 2 < s->count; t++) {
+        const RVertex *q = &s_v[s->first + t];
+        RVertex buf[2][8], *in = buf[0], *out = buf[1];
+        int n = 3, lo, hi;
+        if (!vert_ok(&q[0]) || !vert_ok(&q[1]) || !vert_ok(&q[2])) continue;
+        if (beyond(&q[0]) & beyond(&q[1]) & beyond(&q[2])) continue;
+        in[0] = q[0]; in[1] = q[1]; in[2] = q[2];
+        for (e = 0; e < 4 && n >= 3; e++) {
+            int m = 0;
+            RVertex *x;
+            for (i = 0; i < n; i++) {
+                const RVertex *a = &in[i], *b = &in[(i + 1) % n];
+                double da = side(a, e), db = side(b, e);
+                if (da >= 0) out[m++] = *a;
+                if ((da >= 0) != (db >= 0)) cut(&out[m++], a, b, e, da, db);
+            }
+            x = in; in = out; out = x; n = m;
+        }
+        if (n < 3) continue;
+        if (nv + n + 2 > TA_MAX_VERTS) break;
+        if (nv > first) { s_v[nv] = s_v[nv - 1]; nv++; s_v[nv++] = in[0]; }      /* join: empty triangles */
+        for (lo = 0, hi = n - 1; lo <= hi; lo++, hi--) { s_v[nv++] = in[lo]; if (lo != hi) s_v[nv++] = in[hi]; }
+    }
+    s->first = first; s->count = nv - first;
+    *pnv = nv;
+    s_stats.clipped++;
+}
+
+/* ---- fewer state changes -----------------------------------------------------------
+ * A bomb is 2,000 particles of two kinds, mixed by depth: 430 changes of texture. Every one
+ * is a draw call, and those are what xemu's side of the graphics can't keep up with. So a
+ * translucent strip joins an earlier group with its state when that can't change the picture:
+ *   - strips that only add light (destination blend ONE) can swap places among themselves;
+ *   - others may pass only groups that touch none of the same 20x20-pixel squares.
+ * Opaque strips (tested against the depth and written to it) may also pass groups they touch if
+ * all their depths differ: the test sorts those out either way.
+ * Strips that only add light write no depth when the PowerVR would sort (there every layer in
+ * front of the opaque picture shows); the others do, which hides mistakes of sorting whole
+ * strips by their average. */
+static int only_adds(const RStrip *s)
+{
+    return s->blend_dst == RB_ONE && s->blend_src != RB_OTHER && s->blend_src != RB_INV_OTHER &&
+           s->blend_src != RB_DST_ALPHA && s->blend_src != RB_INV_DST_ALPHA;
+}
+typedef struct {
+    int first, last, sample;                /* chain of strips (s_link); one of them */
+    int masked;                             /* mask covers the chain up to this strip (-1: none yet) */
+    uint32_t mask[24];                      /* squares touched: 24 rows of 32 */
+    int32_t z0, z1;                         /* depths from .. to (bits of positive floats) */
+} Group;
+#define GROUPS_BACK 24                      /* how many groups a strip may look back over */
+static int s_link[TA_MAX_STRIPS];
+int g_render_nomerge;                       /* test host only */
+
+static int same_state(const RStrip *a, const RStrip *b)
+{
+    if (a->gid == b->gid && a->gid) return 1;
+    return a->tex == b->tex && a->list == b->list && a->blend_src == b->blend_src && a->blend_dst == b->blend_dst &&
+           a->zfunc == b->zfunc && a->zwrite == b->zwrite && a->shading == b->shading && a->use_alpha == b->use_alpha &&
+           a->ignore_tex_alpha == b->ignore_tex_alpha && a->offset == b->offset && a->filter == b->filter &&
+           a->clamp_u == b->clamp_u && a->clamp_v == b->clamp_v && a->flip_u == b->flip_u && a->flip_v == b->flip_v &&
+           a->alpha_test == b->alpha_test && a->fog == b->fog && (!a->fog || a->fog_color == b->fog_color);
+}
+/* The squares a strip's bounding box touches: rows *r0..*r1, columns as bits. */
+static uint32_t squares(const RStrip *s, int *r0, int *r1, int32_t *z0, int32_t *z1)
+{
+    const RVertex *v = &s_v[s->first];
+    __m128 lo = _mm_loadu_ps(&v->x), hi = lo;
+    union { float f[4]; int32_t i[4]; } t;
+    int k, x0, x1;
+    for (k = 1; k < s->count; k++) { __m128 q = _mm_loadu_ps(&v[k].x); lo = _mm_min_ps(lo, q); hi = _mm_max_ps(hi, q); }
+    _mm_store_ss((float *)z0, _mm_shuffle_ps(lo, lo, 2)); _mm_store_ss((float *)z1, _mm_shuffle_ps(hi, hi, 2));
+    lo = _mm_movelh_ps(lo, hi);                           /* x0 y0 x1 y1, kept on the screen */
+    lo = _mm_min_ps(_mm_max_ps(lo, _mm_setzero_ps()), _mm_set_ps(479.0f, 639.0f, 479.0f, 639.0f));
+    _mm_storeu_ps(t.f, _mm_mul_ps(lo, _mm_set1_ps(0.05f)));
+    x0 = _mm_cvttss_si32(_mm_load_ss(&t.f[0])); *r0 = _mm_cvttss_si32(_mm_load_ss(&t.f[1]));
+    x1 = _mm_cvttss_si32(_mm_load_ss(&t.f[2])); *r1 = _mm_cvttss_si32(_mm_load_ss(&t.f[3]));
+    return (0xFFFFFFFFu >> (31 - (x1 - x0))) << x0;
+}
+static int touches(Group *g, int r0, int r1, uint32_t cols, int32_t z0, int32_t z1, int depth)
+{
+    int i = g->masked < 0 ? g->first : s_link[g->masked], r, a, b;
+    int32_t za, zb;
+    for (; i >= 0; i = s_link[i]) {                       /* bring the group's squares up to date */
+        uint32_t m = squares(&s_s[i], &a, &b, &za, &zb);
+        if (za < g->z0) g->z0 = za;
+        if (zb > g->z1) g->z1 = zb;
+        for (r = a; r <= b; r++) g->mask[r] |= m;
+        g->masked = i;
+    }
+    if (depth && (z0 > g->z1 || z1 < g->z0)) return 0;
+    for (r = r0; r <= r1; r++) if (g->mask[r] & cols) return 1;
+    return 0;
+}
+static int depth_sorts(const RStrip *s) { return s->list == TA_OPAQUE && s->zwrite && (s->zfunc == RZ_LEQUAL || s->zfunc == RZ_LESS); }
+static void merge_groups(int from, int to)
+{
+    static Group ring[GROUPS_BACK];
+    static int heads[TA_MAX_STRIPS];                      /* first strip of each group, in order */
+    int ng = 0, i, k, o = 0;
+    if (to - from < 3 || g_render_nomerge) return;
+    for (i = from + 1, k = 1; i < to; i++) if (!same_state(&s_s[i - 1], &s_s[i])) k++;
+    if (k <= 16) { s_stats.groups += (unsigned)k; return; }          /* few changes already: not worth the work */
+    for (i = from; i < to; i++) {
+        const RStrip *s = &s_s[i];
+        int adds = only_adds(s);
+        int r0 = -1, r1 = 0, joined = 0;
+        uint32_t cols = 0;
+        int32_t z0 = 0, z1 = 0;
+        s_link[i] = -1;
+        for (k = ng - 1; k >= 0 && k > ng - 1 - GROUPS_BACK; k--) {
+            Group *g = &ring[k % GROUPS_BACK];
+            const RStrip *t = &s_s[g->sample];
+            if (same_state(s, t)) { s_link[g->last] = i; g->last = i; joined = 1; break; }
+            if (adds && only_adds(t)) continue;
+            if (r0 < 0) cols = squares(s, &r0, &r1, &z0, &z1);
+            if (touches(g, r0, r1, cols, z0, z1, depth_sorts(s) && depth_sorts(t))) break;
+        }
+        if (!joined) {
+            Group *g = &ring[ng % GROUPS_BACK];
+            g->first = g->last = g->sample = i; g->masked = -1; g->z0 = 0x7F7FFFFF; g->z1 = 0;
+            memset(g->mask, 0, sizeof g->mask);
+            heads[ng++] = i;
+        }
+    }
+    for (k = 0; k < ng; k++) for (i = heads[k]; i >= 0; i = s_link[i]) s_ka[o++].idx = i - from;
+    permute(from, o, s_ka);
+    s_stats.groups += (unsigned)ng;
+}
+
+/* A strip's vertices from the TA's form to the back-end's, in place: x, y, u and v stay as
+ * they are, 1/w gives z and the fog, the colours get what the strip's state says. Four at a
+ * time (the array has room for 4 more at its end). Returns 1 if a vertex needs safe_strip,
+ * 2 if the strip is wholly beside the screen. */
+static int finish_verts(RVertex *v, int n, const RStrip *rs, int fogmode, int fogflat, float fogden)
+{
+    const __m128 one = _mm_set1_ps(1.0f), least = _mm_set1_ps(1e-6f), den = _mm_load1_ps(&fogden);
+    uint32_t alpha = rs->use_alpha ? 0 : 0xFF000000u, keep = rs->offset ? 0xFFFFFFu : 0;
+    uint32_t fog = fogmode == 2 ? 0xFF000000u : (255u - (uint32_t)(fogflat & 255)) << 24, bad = 0, out = 15;
+    int k, j, table = fogmode != 1 && fogmode != 2 && fogflat < 0;
+    for (k = 0; k < n; k += 4, v += 4) {
+        union { float f[4]; uint32_t u[4]; } iw, z, fz;
+        __m128 w;
+        int m = n - k < 4 ? n - k : 4;
+        for (j = 0; j < 4; j++) iw.u[j] = j < m ? fbits(&v[j].z) : 0x3F800000u;
+        w = _mm_max_ps(_mm_loadu_ps(iw.f), least);          /* (not a number: the least) */
+        _mm_storeu_ps(iw.f, w);
+        _mm_storeu_ps(z.f, _mm_div_ps(one, _mm_add_ps(one, w)));         /* 0..1, nearer (larger 1/w) is smaller */
+        if (table) _mm_storeu_ps(fz.f, _mm_div_ps(den, w));
+        for (j = 0; j < m; j++) {
+            RVertex *o = &v[j];
+            uint32_t offset = o->spec, xi = fbits(&o->x) & 0x7FFFFFFFu, yi = fbits(&o->y) & 0x7FFFFFFFu;
+            memcpy(&o->z, &z.u[j], 4); memcpy(&o->rhw, &iw.u[j], 4);
+            o->color |= alpha;
+            if (out) out &= beyond(o);
+            if (table) fog = (255u - fog_step(fz.u[j])) << 24;
+            else if (fogmode == 1) fog = ~offset & 0xFF000000u;
+            o->spec = (offset & keep) | fog;
+            if (xi >= 0x44800000u || yi >= 0x44800000u || !FINITE(o->rhw) || !FINITE(o->u) || !FINITE(o->v)) bad |= !vert_near(o);
+        }
+    }
+    return out && !g_render_noclip ? 2 : bad != 0;
+}
+
 const RFrame *render_build(const TaFrame *ta)
 {
     static const int order[3] = { TA_OPAQUE, TA_PUNCH, TA_TRANS };
-    int pass, i, k, nv = 0, ns = 0, fogmode = 2;
+    int pass, i, k, nv = ta->nverts, ns = 0, fogmode = 2;
     float fogden = fog_density();
+    int fogflat = fog_table_flat();
     s_frame_no++;
     { unsigned ev = s_stats.evictions, cf = s_stats.create_failures;
       memset(&s_stats, 0, sizeof s_stats);
       s_stats.evictions = ev; s_stats.create_failures = cf; }
+    s_v = (RVertex *)(uintptr_t)ta->verts;           /* (one conversion per frame: ta_frame_reset follows) */
     background(&ns, &nv);
     for (pass = 0; pass < 3; pass++) {
         int pass_first = ns;
+        RStrip state;                                     /* of the strip before (safe_strip may take the strip itself away) */
+        const RStrip *last = 0;
         for (i = 0; i < ta->nstrips; i++) {
             const TaStrip *ts = &ta->strips[i];
             RStrip *rs;
             uint32_t isp = ts->isp, tsp = ts->tsp;
-            int textured = (ts->pcw >> 3) & 1;
+            int textured = (ts->pcw >> 3) & 1, unsafe = 0;
             if (ts->list != order[pass] || ts->count < 3 || ns >= TA_MAX_STRIPS) continue;
             rs = &s_s[ns++];
+            if (last && last->gid == ts->gid) {           /* the same parameters as the strip before: the same state */
+                *rs = *last;
+                rs->first = ts->first; rs->count = ts->count;
+                if (rs->tex) s_stats.textures_used++;
+                goto vertices;
+            }
+            rs->gid = ts->gid;
             rs->list = ts->list;
-            rs->first = nv; rs->count = ts->count;
+            rs->first = ts->first; rs->count = ts->count;
             rs->tex = textured ? texture_for(ts->tcw, tsp) : 0;
             if (rs->tex) s_stats.textures_used++;
             rs->blend_src = (uint8_t)((tsp >> 29) & 7); rs->blend_dst = (uint8_t)((tsp >> 26) & 7);
@@ -495,31 +845,45 @@ const RFrame *render_build(const TaFrame *ta)
                 rs->fog_color = (fm == 1 ? PVR(0x0B4) : PVR(0x0B0)) & 0xFFFFFFu;
                 fogmode = (int)fm;
             }
-            for (k = 0; k < ts->count && nv < TA_MAX_VERTS; k++) {
-                const TaVertex *tv = &ta->verts[ts->first + k];
-                RVertex *v = &s_v[nv++];
-                float iw = tv->z > 1e-6f ? tv->z : 1e-6f;
-                v->x = tv->x; v->y = tv->y;
-                v->rhw = iw;
-                v->z = 1.0f / (1.0f + iw);               /* 0..1, nearer (larger 1/w) is smaller */
-                v->color = rs->use_alpha ? tv->base : (tv->base | 0xFF000000u);
-                v->spec = rs->offset ? tv->offset & 0xFFFFFFu : 0;
-                {
-                    uint32_t f = 0;
-                    if (fogmode == 1) f = tv->offset >> 24;
-                    else if (fogmode != 2) f = fog_table_at(1.0f / iw, fogden);
-                    v->spec |= (255u - f) << 24;
-                }
-                v->u = tv->u; v->v = tv->v;
-            }
+        vertices:
+            state = *rs; last = &state;
+            unsafe = finish_verts(&s_v[ts->first], ts->count, rs, fogmode, fogflat, fogden);
+            if (unsafe == 2) { ns--; continue; }
+            if (unsafe && !g_render_noclip) { safe_strip(rs, &nv); if (rs->count < 3) ns--; }
         }
-        if (order[pass] == TA_TRANS && !(PVR(0x098) & 1)) sort_trans(pass_first, ns);
+        if (order[pass] == TA_TRANS && !(PVR(0x098) & 1)) {
+            for (i = pass_first; i < ns; i++) if (only_adds(&s_s[i])) s_s[i].zwrite = 0;      /* light hides nothing */
+            sort_trans(pass_first, ns);
+            merge_groups(pass_first, ns);
+        } else if (order[pass] == TA_OPAQUE) merge_groups(pass_first, ns);
     }
+#if !defined(_XBOX)
+    if (getenv("CCS_CHECK_VERTS")) {     /* report frames whose vertices reach new extremes or aren't numbers */
+        static float mxy, muv, mrw; static double mover; static unsigned bad; double over = 0; int rep = 0, q, kk;
+        for (i = 0; i < ns; i++) for (k = 0; k < s_s[i].count; k++) {
+            const RVertex *w = &s_v[s_s[i].first + k]; const float *f = &w->x; float ax = w->x < 0 ? -w->x : w->x, ay = w->y < 0 ? -w->y : w->y, au = w->u < 0 ? -w->u : w->u, av = w->v < 0 ? -w->v : w->v;
+            for (q = 0; q < 8; q++) if (q != 4 && q != 5 && !(f[q] - f[q] == 0)) { if (bad++ < 40) fprintf(stderr, "   BADVERT frame %u strip %d list %d tex %d field %d (%g %g %g %g uv %g %g)\n", (unsigned)s_frame_no, i, s_s[i].list, s_s[i].tex != 0, q, w->x, w->y, w->z, w->rhw, w->u, w->v); }
+            if (ay > ax) ax = ay; if (av > au) au = av;
+            if (ax > mxy * 1.3f) { mxy = ax; rep |= 1; } if (s_s[i].tex && au > muv * 1.3f) { muv = au; rep |= 2; } if (w->rhw > mrw * 1.3f) { mrw = w->rhw; rep |= 4; }
+        }
+        for (i = 0; i < ns; i++) for (kk = 0; kk + 2 < s_s[i].count; kk++) {   /* pixels covered, by bounding clip */
+            const RVertex *w = &s_v[s_s[i].first + kk]; double x0 = 640, x1 = 0, y0 = 480, y1 = 0, ar, bx;
+            for (q = 0; q < 3; q++) { if (w[q].x < x0) x0 = w[q].x; if (w[q].x > x1) x1 = w[q].x; if (w[q].y < y0) y0 = w[q].y; if (w[q].y > y1) y1 = w[q].y; }
+            if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > 640) x1 = 640; if (y1 > 480) y1 = 480;
+            if (x1 <= x0 || y1 <= y0) continue;
+            bx = (x1 - x0) * (y1 - y0); ar = ((double)w[1].x - w[0].x) * ((double)w[2].y - w[0].y) - ((double)w[2].x - w[0].x) * ((double)w[1].y - w[0].y); ar = (ar < 0 ? -ar : ar) / 2;
+            over += ar < bx ? ar : bx;
+        }
+        over /= 640 * 480; if (over > mover * 1.15) { mover = over; rep |= 8; }
+        static unsigned mc; if (s_stats.clipped > mc) mc = s_stats.clipped, rep |= 16;
+        if (rep) fprintf(stderr, "   VMAX clipped %u frame %u: |xy| %g |uv| %g rhw %g overdraw %.1f strips %d verts %d (%d)\n", mc, (unsigned)s_frame_no, mxy, muv, mrw, mover, ns, nv, rep);
+    }
+#endif
     s_f.v = s_v; s_f.nv = nv; s_f.s = s_s; s_f.ns = ns;
     s_f.clear_color = 0xFF000000u;
     s_f.alpha_ref = (uint8_t)(PVR(0x11C) & 0xFF);
     s_stats.strips = (unsigned)ns; s_stats.verts = (unsigned)nv;
-    for (i = 0; i < TEX_CACHE; i++) if (s_tex[i].tex) s_stats.cache_entries++;
+    for (i = 0; i < TEX_CACHE; i++) if (s_tex[i].tex) { s_stats.cache_entries++; if (s_tex[i].used == s_frame_no) s_stats.frame_bytes += s_tex[i].bytes; }
     s_stats.cache_bytes = s_live_bytes;
     return &s_f;
 }

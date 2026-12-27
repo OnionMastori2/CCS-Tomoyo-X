@@ -197,6 +197,7 @@ static void *vblank_thread(void *arg)
     for (;;) { nanosleep(&ts, 0); s_ticks++; sh4_vblank_tick(); audio_tick(); }
     return 0;
 }
+void plat_idle(void) { struct timespec ts = { 0, 100000L }; nanosleep(&ts, 0); }
 void plat_wait_vblank(void)
 {
     unsigned long t = s_ticks;
@@ -390,12 +391,38 @@ static void on_render(void)
                 return;
             }
         }
-        if (!want && getenv("CCS_BUILD_EVERY")) render_build(f);   /* the Xbox's per-frame work, no drawing */
+        if (!want && getenv("CCS_BUILD_EVERY")) {          /* the Xbox's per-frame work, no drawing */
+            /* CCS_FRAME_TIMES: processor time of each frame, game and renderer */
+            static double last;
+            struct timespec z;
+            double a, b;
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &z); a = z.tv_sec * 1e3 + z.tv_nsec / 1e6;
+            render_build(f);
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &z); b = z.tv_sec * 1e3 + z.tv_nsec / 1e6;
+            if (getenv("CCS_FRAME_TIMES"))
+                fprintf(stderr, "FR %lu t %.1f game %.2f build %.2f tex %u verts %d\n", s_renders, s_ticks / 60.0, a - last, b - a, render_stats()->textures_decoded, f->nverts);
+            last = b;
+        }
         if (want) {
             char name[64];
-            const RFrame *rf = render_build(f);
+            const RFrame *rf;
             const RStats *st = render_stats();
+            static uint32_t raw[640 * 480];
+            int cmp = getenv("CCS_CLIP_COMPARE") ? 1 : getenv("CCS_MERGE_COMPARE") ? 2 : 0;    /* the same frame without render.c's clipping, or its grouping: is the picture the same? */
+            if (cmp) {
+                extern int g_render_noclip, g_render_nomerge; const uint32_t *soft_fb(void);
+                static TaFrame keep;
+                keep = *f; if (cmp == 1) g_render_noclip = 1; else g_render_nomerge = 1;
+                soft_draw(render_build(f)); g_render_noclip = g_render_nomerge = 0;
+                memcpy(raw, soft_fb(), sizeof raw); *(TaFrame *)f = keep;
+            }
+            rf = render_build(f);
             soft_draw(rf);
+            if (cmp) {
+                const uint32_t *soft_fb(void); const uint32_t *fb = soft_fb(); int i, c, n1 = 0, n16 = 0, mx = 0;
+                for (i = 0; i < 640 * 480; i++) { int d = 0; for (c = 0; c < 24; c += 8) { int e = abs((int)((raw[i] >> c) & 255) - (int)((fb[i] >> c) & 255)); if (e > d) d = e; } n1 += d > 0; n16 += d > 16; if (d > mx) mx = d; }
+                fprintf(stderr, "   CLIPCMP frame %lu clipped %u groups %u: %d pixels differ, %d by more than 16, max %d\n", s_renders, st->clipped, st->groups, n1, n16, mx);
+            }
             sprintf(name, "snap_%05lu.ppm", s_renders);
             soft_save_ppm(name);
             {   /* draw calls the Xbox back-end makes (main.cpp SameState batching) */

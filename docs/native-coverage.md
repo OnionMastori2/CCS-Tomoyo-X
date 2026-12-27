@@ -555,3 +555,23 @@ Open: the ＶＭゲーム mode (VMU mini-game download, VMS_GAME) has no Xbox me
   VQ INTRO/STAGEn), the filming HUD label pills in all 8 stage sets, playback labels,
   REC, "Snow bunny", "Leave it to Kero-chan!". tools/art/pvrtex.py reads/writes PVRs
   (rectangle, twiddled, mipmapped, VQ re-matched to the original codebook).
+- Speed (xemu showed 11-19 fps in the stages). xemu's processor emulation is very slow at x87 floating point,
+  which MSVC emits for nearly all plain C float code even with /arch:SSE, so everything hot is written with SSE
+  intrinsics (SSE1 only: Pentium III). Taken over from the Triggerheart port:
+  - runtime/sh4rt.[ch]: SSE float helpers, one comparison per memory access, fast paths for store queues, the
+    interrupt check every 64 entries; the recompiler (fix_fpu, fschg tracking) fixes the FPU mode at compile time.
+  - sdk/idle.c: while the game waits for a frame (8C028C3E calls 8C034AE0 in a loop) the thread rests (plat_idle).
+  - sdk/njfast.c: Ninja's vertex loops in SSE, writing straight to the TA lists: 8C01D8A8 (transform and light),
+    8C01DAA4 (the same for vertices shared by bones), 8C016460 (strips without the triangles facing away),
+    8C023FEC (points). Compared with the recompiled originals during play over 58 million vertices: identical but
+    for rounding, and for points almost exactly at the camera.
+  - sdk/render.c: textures decoded through tables to 16 bit, off-screen strips dropped, strips with the same state
+    grouped (translucent ones only where they don't overlap). 367 frames drawn with and without the grouping: no
+    colour differs by more than 1.
+  - main.cpp: all vertices of a frame are copied to a vertex buffer before its first draw, then indexed triangle
+    lists only (each primitive type is another shader set in xemu). Textures are swizzled in 8x8 blocks.
+  - Back + Y: speed readout (GAME, BUILD, DRAW, IDLE, SHOW in milliseconds); Back + X with it on leaves things out.
+  In a 32-bit x87 build of the test host under QEMU, a frame of the street stage went from about 50 ms to 18 ms,
+  waiting included. The filming stages run at 30 frames a second by the game's own choice, everything else at 60.
+- Test host: CCS_FRAME_TIMES=1 with CCS_BUILD_EVERY=1 prints each frame's times; CCS_MERGE_COMPARE=1 /
+  CCS_CLIP_COMPARE=1 draw each snapshot also without grouping / clipping and count differing pixels.

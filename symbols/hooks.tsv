@@ -6,3 +6,8 @@ address	hook	notes
 8C024D84	h_sprite_draw	sprite draw: moves/skips the select screen's icons (sdk/xbox_menu.c)
 8C08C1B4	h_box_draw	frame/box draw: moves the select screen's highlight boxes with the icons (sdk/xbox_menu.c)
 8C08D824	h_story_draw	story typewriter text (stage intros): English drawn at the same reveal progress (sdk/xbox_text_apply.c)
+8C034AE0	h_callback	Ninja user callback: number 7 is the frame wait loop's, where the game only waits (sdk/idle.c)
+8C023FEC	h_nj_points	Ninja: points as TA sprites, for particles (sdk/njfast.c)
+8C01D8A8	h_nj_light_spec	Ninja: transform and light a model's vertices, with highlight (sdk/njfast.c)
+8C01DAA4	h_nj_light_bones	Ninja: the same for vertices shared by bones (sdk/njfast.c)
+8C016460	h_nj_strip_spec	Ninja: strips of those to the TA without what faces away (sdk/njfast.c)

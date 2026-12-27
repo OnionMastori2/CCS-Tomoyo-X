@@ -31,16 +31,17 @@
 /* ---- guest context -------------------------------------------------- */
 typedef union { float f[16]; uint32_t i[16]; } Sh4FBank;
 
-typedef struct Sh4Ctx {
+typedef struct Sh4Ctx {   /* what the code uses most comes first: within 128 bytes the instructions are shorter */
     uint32_t r[16];
-    uint32_t rbank[8];        /* the inactive bank of r0-r7 */
-    uint32_t t, s, q, m;      /* SR bits kept separately */
-    uint32_t sr_rest;         /* MD, RB, BL, FD, IMASK (T/S/Q/M bits are zero here) */
-    uint32_t gbr, vbr, ssr, spc, sgr, dbr;
-    uint32_t mach, macl, pr;
-    uint32_t fpscr, fpul;
+    uint32_t t, pr;
+    int32_t  poll;            /* function entries until interrupts are looked at again (SH4_IRQ_CHECK) */
+    uint32_t fpul, macl, gbr, fpscr, mach;
     Sh4FBank fr;              /* current FP bank */
     Sh4FBank xf;              /* other FP bank (XMTRX for ftrv) */
+    uint32_t s, q, m;         /* SR bits kept separately (and t) */
+    uint32_t sr_rest;         /* MD, RB, BL, FD, IMASK (T/S/Q/M bits are zero here) */
+    uint32_t rbank[8];        /* the inactive bank of r0-r7 */
+    uint32_t vbr, ssr, spc, sgr, dbr;
 } Sh4Ctx;
 
 extern Sh4Ctx g_ctx;          /* the one guest context; generated code reaches it through `c` */
@@ -50,6 +51,13 @@ extern uint8_t *g_vram;       /* 8 MB VRAM, linear (64-bit view) layout */
 void sh4_vram_written(uint32_t off, uint32_t len);   /* renderer wrote VRAM (render to texture) */
 extern uint32_t g_pvrregs[0x2000 / 4];   /* PowerVR register store (A05F8000-A05F9FFF) */
 void sh4_set_ta_hook(void (*hook)(const uint32_t *blk));   /* 32-byte TA FIFO blocks */
+
+/* Single-precision arithmetic by SSE intrinsics. Written as plain C, MSVC's /arch:SSE still
+ * makes x87 code of nearly all of it, which the console runs well enough but xemu very
+ * slowly (every x87 instruction is an 80-bit software calculation there). */
+#include <xmmintrin.h>
+#define SS(x)       _mm_load_ss(&(x))
+#define SS_PUT(x,v) _mm_store_ss(&(x), (v))
 
 #define R(n)    (c->r[(n)])
 #define T       (c->t)
@@ -72,6 +80,16 @@ void sh4_set_ta_hook(void (*hook)(const uint32_t *blk));   /* 32-byte TA FIFO bl
 #define SH4_IS_RAM(a)  ((((a) & 0x1C000000u) == 0x0C000000u) && ((a) < 0xE0000000u))
 #define SH4_RAMP(a)    (g_ram + ((a) & 0x00FFFFFFu))
 
+/* The game itself uses P1 addresses (8C000000-8CFFFFFF) nearly always: only those are looked
+ * for inline, with one comparison; sh4_slow_* knows the other mirrors as well. */
+#define SH4_IS_P1(a)   ((uint32_t)((a) - 0x8C000000u) < 0x01000000u)
+#if defined(_M_IX86) || defined(__i386__)
+extern uintptr_t g_ram_p1;    /* g_ram - 8C000000 */
+#  define SH4_P1(a)    ((uint8_t *)(g_ram_p1 + (a)))
+#else
+#  define SH4_P1(a)    (g_ram + (uint32_t)((a) - 0x8C000000u))
+#endif
+
 uint32_t sh4_slow_r8(uint32_t a);
 uint32_t sh4_slow_r16(uint32_t a);
 uint32_t sh4_slow_r32(uint32_t a);
@@ -79,20 +97,20 @@ void     sh4_slow_w8(uint32_t a, uint32_t v);
 void     sh4_slow_w16(uint32_t a, uint32_t v);
 void     sh4_slow_w32(uint32_t a, uint32_t v);
 
-SH4_INLINE uint32_t RD8(uint32_t a)  { return SH4_IS_RAM(a) ? *(uint8_t  *)SH4_RAMP(a) : sh4_slow_r8(a); }
-SH4_INLINE uint32_t RD16(uint32_t a) { return SH4_IS_RAM(a) ? *(uint16_t *)SH4_RAMP(a) : sh4_slow_r16(a); }
-SH4_INLINE uint32_t RD32(uint32_t a) { return SH4_IS_RAM(a) ? *(uint32_t *)SH4_RAMP(a) : sh4_slow_r32(a); }
-SH4_INLINE void WR8(uint32_t a, uint32_t v)  { if (SH4_IS_RAM(a)) *(uint8_t  *)SH4_RAMP(a) = (uint8_t)v;  else sh4_slow_w8(a, v); }
-SH4_INLINE void WR16(uint32_t a, uint32_t v) { if (SH4_IS_RAM(a)) *(uint16_t *)SH4_RAMP(a) = (uint16_t)v; else sh4_slow_w16(a, v); }
-SH4_INLINE void WR32(uint32_t a, uint32_t v) { if (SH4_IS_RAM(a)) *(uint32_t *)SH4_RAMP(a) = v;           else sh4_slow_w32(a, v); }
+SH4_INLINE uint32_t RD8(uint32_t a)  { return SH4_IS_P1(a) ? *(uint8_t  *)SH4_P1(a) : sh4_slow_r8(a); }
+SH4_INLINE uint32_t RD16(uint32_t a) { return SH4_IS_P1(a) ? *(uint16_t *)SH4_P1(a) : sh4_slow_r16(a); }
+SH4_INLINE uint32_t RD32(uint32_t a) { return SH4_IS_P1(a) ? *(uint32_t *)SH4_P1(a) : sh4_slow_r32(a); }
+SH4_INLINE void WR8(uint32_t a, uint32_t v)  { if (SH4_IS_P1(a)) *(uint8_t  *)SH4_P1(a) = (uint8_t)v;  else sh4_slow_w8(a, v); }
+SH4_INLINE void WR16(uint32_t a, uint32_t v) { if (SH4_IS_P1(a)) *(uint16_t *)SH4_P1(a) = (uint16_t)v; else sh4_slow_w16(a, v); }
+SH4_INLINE void WR32(uint32_t a, uint32_t v) { if (SH4_IS_P1(a)) *(uint32_t *)SH4_P1(a) = v;           else sh4_slow_w32(a, v); }
 
 /* Stack accesses (base register r15) always hit RAM: no hardware check. */
-#define RDS8(a)     (*(uint8_t  *)SH4_RAMP(a))
-#define RDS16(a)    (*(uint16_t *)SH4_RAMP(a))
-#define RDS32(a)    (*(uint32_t *)SH4_RAMP(a))
-#define WRS8(a, v)  (*(uint8_t  *)SH4_RAMP(a) = (uint8_t)(v))
-#define WRS16(a, v) (*(uint16_t *)SH4_RAMP(a) = (uint16_t)(v))
-#define WRS32(a, v) (*(uint32_t *)SH4_RAMP(a) = (uint32_t)(v))
+#define RDS8(a)     (*(uint8_t  *)SH4_P1(a))
+#define RDS16(a)    (*(uint16_t *)SH4_P1(a))
+#define RDS32(a)    (*(uint32_t *)SH4_P1(a))
+#define WRS8(a, v)  (*(uint8_t  *)SH4_P1(a) = (uint8_t)(v))
+#define WRS16(a, v) (*(uint16_t *)SH4_P1(a) = (uint16_t)(v))
+#define WRS32(a, v) (*(uint32_t *)SH4_P1(a) = (uint32_t)(v))
 
 #define SX8(v)   ((uint32_t)(int32_t)(int8_t)(v))
 #define SX16(v)  ((uint32_t)(int32_t)(int16_t)(v))
@@ -112,9 +130,11 @@ int  sh4_in_irq(void);                  /* inside an interrupt handler run by sh
 void sh4_set_irq_exit_hook(void (*hook)(Sh4Ctx *c));   /* after a handler, interrupted state restored */
 void sh4_set_maple_hook(void (*hook)(uint32_t table));   /* Maple DMA started (SB_MDST) */
 extern int g_tmu_armed;                 /* a TMU interrupt is enabled: poll it now and then */
-extern unsigned g_irq_countdown;
 void sh4_set_clock(unsigned long long (*us)(void));   /* platform: monotonic microseconds */
-#define SH4_IRQ_CHECK(c) do { if (g_irq_check || (g_tmu_armed && !(--g_irq_countdown & 1023u))) sh4_irq_poll(c); } while (0)
+/* At function entry: one countdown. The look itself every 64 entries is a delay of a few
+ * microseconds, and none for what the game's own thread raises (sh4_irq_raise). */
+void sh4_irq_tick(Sh4Ctx *c);
+#define SH4_IRQ_CHECK(c) do { if (--(c)->poll < 0) sh4_irq_tick(c); } while (0)
 
 /* Build with SH4_CALLSTACK defined to record the guest call chain (function
  * entry addresses) so faults can show how execution got there. Off by default:
@@ -153,7 +173,10 @@ void SH4_CALL sh4_dispatch(Sh4Ctx *c, uint32_t addr);       /* call guest functi
 void sh4_bad_jump(Sh4Ctx *c, uint32_t from, uint32_t to);
 void sh4_trapa(Sh4Ctx *c, uint32_t imm);
 void sh4_sleep(Sh4Ctx *c);
-void sh4_pref(Sh4Ctx *c, uint32_t addr);   /* store-queue flush when addr is in E0000000-E3FFFFFF */
+void sh4_pref_sq(uint32_t addr);            /* store-queue flush */
+uint32_t sh4_sq_target(uint32_t addr, uint32_t size);   /* where a store-queue address range goes (P2 address), 0 = not one place */
+int  sh4_sq_is_ta(uint32_t addr);          /* ... is it the TA's polygon input? */
+#define sh4_pref(c, a) do { uint32_t p_ = (a); if ((p_ & 0xFC000000u) == 0xE0000000u) sh4_pref_sq(p_); } while (0)   /* else a cache hint */
 
 /* ---- status register --------------------------------------------------- */
 SH4_INLINE uint32_t sh4_get_sr(Sh4Ctx *c) {
@@ -269,7 +292,28 @@ SH4_INLINE double sh4_getdr(Sh4Ctx *c, int n) {          /* DRn = FRn (high word
 SH4_INLINE void sh4_setdr(Sh4Ctx *c, int n, double d) {
     uint64_t v; memcpy(&v, &d, 8); FRI(n) = (uint32_t)(v >> 32); FRI(n + 1) = (uint32_t)v;
 }
-SH4_INLINE void sh4_swap_fbanks(Sh4Ctx *c) { Sh4FBank t = c->fr; c->fr = c->xf; c->xf = t; }
+SH4_INLINE void sh4_swap_fbanks(Sh4Ctx *c) {
+    int i;
+    for (i = 0; i < 16; i += 4) {
+        __m128 a = _mm_loadu_ps(&c->fr.f[i]), b = _mm_loadu_ps(&c->xf.f[i]);
+        _mm_storeu_ps(&c->fr.f[i], b); _mm_storeu_ps(&c->xf.f[i], a);
+    }
+}
+SH4_INLINE void sh4_fadd_s(Sh4Ctx *c, int m, int n) { SS_PUT(FR(n), _mm_add_ss(SS(FR(n)), SS(FR(m)))); }
+SH4_INLINE void sh4_fsub_s(Sh4Ctx *c, int m, int n) { SS_PUT(FR(n), _mm_sub_ss(SS(FR(n)), SS(FR(m)))); }
+SH4_INLINE void sh4_fmul_s(Sh4Ctx *c, int m, int n) { SS_PUT(FR(n), _mm_mul_ss(SS(FR(n)), SS(FR(m)))); }
+SH4_INLINE void sh4_fdiv_s(Sh4Ctx *c, int m, int n) { SS_PUT(FR(n), _mm_div_ss(SS(FR(n)), SS(FR(m)))); }
+SH4_INLINE void sh4_fcmpeq_s(Sh4Ctx *c, int m, int n) { T = (uint32_t)_mm_movemask_ps(_mm_cmpeq_ss(SS(FR(n)), SS(FR(m)))) & 1u; }
+SH4_INLINE void sh4_fcmpgt_s(Sh4Ctx *c, int m, int n) { T = (uint32_t)_mm_comigt_ss(SS(FR(n)), SS(FR(m))); }
+SH4_INLINE void sh4_fneg_s(Sh4Ctx *c, int n)  { FRI(n) ^= 0x80000000u; }
+SH4_INLINE void sh4_fabs_s(Sh4Ctx *c, int n)  { FRI(n) &= 0x7FFFFFFFu; }
+SH4_INLINE void sh4_fsqrt_s(Sh4Ctx *c, int n) { SS_PUT(FR(n), _mm_sqrt_ss(SS(FR(n)))); }
+SH4_INLINE void sh4_float_s(Sh4Ctx *c, int n) { SS_PUT(FR(n), _mm_cvtsi32_ss(_mm_setzero_ps(), (int)c->fpul)); }
+SH4_INLINE void sh4_ftrc_s(Sh4Ctx *c, int n) {           /* saturating truncate; the SSE one gives 80000000 for all it can't do */
+    uint32_t v = (uint32_t)_mm_cvttss_si32(SS(FR(n)));
+    if (v == 0x80000000u && !(FRI(n) >> 31) && FRI(n) <= 0x7F800000u) v = 0x7FFFFFFFu;
+    c->fpul = v;
+}
 SH4_INLINE void sh4_set_fpscr(Sh4Ctx *c, uint32_t v) {
     if ((c->fpscr ^ v) & FPSCR_FR) sh4_swap_fbanks(c);
     c->fpscr = v & 0x003FFFFFu;
@@ -277,44 +321,49 @@ SH4_INLINE void sh4_set_fpscr(Sh4Ctx *c, uint32_t v) {
 
 #define FOP2(name, op) \
 SH4_INLINE void name(Sh4Ctx *c, int m, int n) { \
-    if (!FP_PR) FR(n) = FR(n) op FR(m); else sh4_setdr(c, n, sh4_getdr(c, n) op sh4_getdr(c, m)); }
+    if (!FP_PR) name##_s(c, m, n); else sh4_setdr(c, n, sh4_getdr(c, n) op sh4_getdr(c, m)); }
 FOP2(sh4_fadd, +)
 FOP2(sh4_fsub, -)
 FOP2(sh4_fmul, *)
 FOP2(sh4_fdiv, /)
 #undef FOP2
-SH4_INLINE void sh4_fcmpeq(Sh4Ctx *c, int m, int n) { T = !FP_PR ? (FR(n) == FR(m)) : (sh4_getdr(c, n) == sh4_getdr(c, m)); }
-SH4_INLINE void sh4_fcmpgt(Sh4Ctx *c, int m, int n) { T = !FP_PR ? (FR(n) >  FR(m)) : (sh4_getdr(c, n) >  sh4_getdr(c, m)); }
-SH4_INLINE void sh4_fmac(Sh4Ctx *c, int m, int n)  { FR(n) = FR(0) * FR(m) + FR(n); }
+SH4_INLINE void sh4_fcmpeq(Sh4Ctx *c, int m, int n) { if (!FP_PR) sh4_fcmpeq_s(c, m, n); else T = sh4_getdr(c, n) == sh4_getdr(c, m); }
+SH4_INLINE void sh4_fcmpgt(Sh4Ctx *c, int m, int n) { if (!FP_PR) sh4_fcmpgt_s(c, m, n); else T = sh4_getdr(c, n) > sh4_getdr(c, m); }
+SH4_INLINE void sh4_fmac(Sh4Ctx *c, int m, int n)  { SS_PUT(FR(n), _mm_add_ss(_mm_mul_ss(SS(FR(0)), SS(FR(m))), SS(FR(n)))); }
 SH4_INLINE void sh4_fneg(Sh4Ctx *c, int n)  { if (!FP_PR) FRI(n) ^= 0x80000000u; else FRI(n & 14) ^= 0x80000000u; }
 SH4_INLINE void sh4_fabs(Sh4Ctx *c, int n)  { if (!FP_PR) FRI(n) &= 0x7FFFFFFFu; else FRI(n & 14) &= 0x7FFFFFFFu; }
-SH4_INLINE void sh4_fsqrt(Sh4Ctx *c, int n) { if (!FP_PR) FR(n) = sqrtf(FR(n)); else sh4_setdr(c, n, sqrt(sh4_getdr(c, n))); }
-SH4_INLINE void sh4_fsrra(Sh4Ctx *c, int n) { FR(n) = 1.0f / sqrtf(FR(n)); }
+SH4_INLINE void sh4_fsqrt(Sh4Ctx *c, int n) { if (!FP_PR) sh4_fsqrt_s(c, n); else sh4_setdr(c, n, sqrt(sh4_getdr(c, n))); }
+SH4_INLINE void sh4_fsrra(Sh4Ctx *c, int n) { SS_PUT(FR(n), _mm_div_ss(_mm_set_ss(1.0f), _mm_sqrt_ss(SS(FR(n))))); }
 SH4_INLINE void sh4_float(Sh4Ctx *c, int n) {
-    if (!FP_PR) FR(n) = (float)(int32_t)c->fpul; else sh4_setdr(c, n, (double)(int32_t)c->fpul);
+    if (!FP_PR) sh4_float_s(c, n); else sh4_setdr(c, n, (double)(int32_t)c->fpul);
 }
-SH4_INLINE void sh4_ftrc(Sh4Ctx *c, int n) {             /* saturating truncate to int32 */
-    double d = !FP_PR ? (double)FR(n) : sh4_getdr(c, n);
-    if (d != d) c->fpul = 0x80000000u;
-    else if (d >= 2147483647.0) c->fpul = 0x7FFFFFFFu;
-    else if (d <= -2147483648.0) c->fpul = 0x80000000u;
-    else c->fpul = (uint32_t)(int32_t)d;
-}
+void SH4_CALL sh4_ftrc_double(Sh4Ctx *c, int n);
+SH4_INLINE void sh4_ftrc(Sh4Ctx *c, int n) { if (!FP_PR) sh4_ftrc_s(c, n); else sh4_ftrc_double(c, n); }
 SH4_INLINE void sh4_fcnvsd(Sh4Ctx *c, int n) { float f; memcpy(&f, &c->fpul, 4); sh4_setdr(c, n, (double)f); }
 SH4_INLINE void sh4_fcnvds(Sh4Ctx *c, int n) { float f = (float)sh4_getdr(c, n); memcpy(&c->fpul, &f, 4); }
 SH4_INLINE void sh4_fipr(Sh4Ctx *c, int m, int n) {
-    FR(n + 3) = FR(m) * FR(n) + FR(m + 1) * FR(n + 1) + FR(m + 2) * FR(n + 2) + FR(m + 3) * FR(n + 3);
+    __m128 p = _mm_mul_ps(_mm_loadu_ps(&FR(m)), _mm_loadu_ps(&FR(n))), r;
+    r = _mm_add_ss(p, _mm_shuffle_ps(p, p, 1));
+    r = _mm_add_ss(r, _mm_shuffle_ps(p, p, 2));
+    SS_PUT(FR(n + 3), _mm_add_ss(r, _mm_shuffle_ps(p, p, 3)));
 }
 SH4_INLINE void sh4_ftrv(Sh4Ctx *c, int n) {             /* FVn = XMTRX * FVn (XF column-major) */
-    float v0 = FR(n), v1 = FR(n + 1), v2 = FR(n + 2), v3 = FR(n + 3);
-    FR(n)     = XF(0) * v0 + XF(4) * v1 + XF(8)  * v2 + XF(12) * v3;
-    FR(n + 1) = XF(1) * v0 + XF(5) * v1 + XF(9)  * v2 + XF(13) * v3;
-    FR(n + 2) = XF(2) * v0 + XF(6) * v1 + XF(10) * v2 + XF(14) * v3;
-    FR(n + 3) = XF(3) * v0 + XF(7) * v1 + XF(11) * v2 + XF(15) * v3;
+    __m128 r = _mm_mul_ps(_mm_loadu_ps(&XF(0)), _mm_load1_ps(&FR(n)));
+    r = _mm_add_ps(r, _mm_mul_ps(_mm_loadu_ps(&XF(4)), _mm_load1_ps(&FR(n + 1))));
+    r = _mm_add_ps(r, _mm_mul_ps(_mm_loadu_ps(&XF(8)), _mm_load1_ps(&FR(n + 2))));
+    _mm_storeu_ps(&FR(n), _mm_add_ps(r, _mm_mul_ps(_mm_loadu_ps(&XF(12)), _mm_load1_ps(&FR(n + 3)))));
 }
 void sh4_fsca(Sh4Ctx *c, int n);                         /* uses the hardware sine table (runtime) */
 int  sh4_tlb_add(uint32_t vaddr, uint32_t paddr, uint32_t size);   /* MMU mapping (store queues) */
 void sh4_tlb_remove(int index);                                     /* ... and its removal */
+
+/* FPSCR known at recompile time (tools/recomp/lift.py, fix_fpu): the _s forms above. */
+#if defined(SH4_CALLSTACK)
+#  define SH4_FPU_FIXED(c) do { if ((c)->fpscr & (FPSCR_PR | FPSCR_SZ)) sh4_bad_fpu(c); } while (0)
+#else
+#  define SH4_FPU_FIXED(c) ((void)0)
+#endif
+void sh4_bad_fpu(Sh4Ctx *c);
 
 /* fmov with SZ: in 64-bit mode an odd register number means XDn-1. */
 SH4_INLINE uint32_t *sh4_fpair(Sh4Ctx *c, int n) { return (n & 1) ? &c->xf.i[n & 14] : &c->fr.i[n]; }
@@ -331,5 +380,9 @@ SH4_INLINE uint32_t sh4_fmov_store(Sh4Ctx *c, int m, uint32_t a) {
     { uint32_t *s = sh4_fpair(c, m); WR32(a, s[0]); WR32(a + 4, s[1]); return 8; }
 }
 SH4_INLINE uint32_t sh4_fmov_size(Sh4Ctx *c) { return FP_SZ ? 8u : 4u; }
+/* 64-bit mode known at recompile time */
+SH4_INLINE void sh4_fmov64_rr(Sh4Ctx *c, int m, int n) { uint32_t *s = sh4_fpair(c, m), *d = sh4_fpair(c, n); d[0] = s[0]; d[1] = s[1]; }
+SH4_INLINE uint32_t sh4_fmov64_load(Sh4Ctx *c, int n, uint32_t a) { uint32_t *d = sh4_fpair(c, n); d[0] = RD32(a); d[1] = RD32(a + 4); return 8; }
+SH4_INLINE uint32_t sh4_fmov64_store(Sh4Ctx *c, int m, uint32_t a) { uint32_t *s = sh4_fpair(c, m); WR32(a, s[0]); WR32(a + 4, s[1]); return 8; }
 
 #endif /* SH4RT_H */

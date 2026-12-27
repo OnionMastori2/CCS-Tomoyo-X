@@ -14,7 +14,7 @@ It is not an emulator. The game's SH-4 code is translated ahead of time into C a
 
 - English translation, on when the Xbox language is set to anything but Japanese; Japanese restores the original text. Text baked into the game's pictures (title logo, stage titles, filming HUD) is replaced too.
 - Saves go to the hard disk (default) or a memory unit; Dreamcast references (VMU, controller ports) are changed to Xbox ones.
-- Full speed at 60 fps in the emulators tested.
+- Runs at the game's own rates: 60 frames a second in menus and cutscenes, 30 in the filming stages. In xemu, choose the **Vulkan** renderer (Settings > Display); OpenGL can be much slower. Back + Y shows a speed readout.
 
 ## Build and data preparation
 

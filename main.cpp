@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <xmmintrin.h>                      // before the C headers, which use it
 
 extern "C" {
 #include "runtime/sh4rt.h"
@@ -223,6 +224,8 @@ static void PadsUpdate()
         }
     }
 }
+static void SpToggle();                     // speed readout, below
+static void SpTest();
 static volatile unsigned long s_padReads, s_vblankWaits;   // guest activity (freeze report)
 extern "C" void plat_pad_read(int port, PlatPad *out)
 {
@@ -234,6 +237,14 @@ extern "C" void plat_pad_read(int port, PlatPad *out)
     if (!s_pads[port] || XInputGetState(s_pads[port], &st) != ERROR_SUCCESS) return;
     const XINPUT_GAMEPAD &g = st.Gamepad;
     unsigned short b = 0;
+    {
+        static bool was;
+        bool now = (g.wButtons & XINPUT_GAMEPAD_BACK) && g.bAnalogButtons[XINPUT_GAMEPAD_Y] > 30;
+        static bool wasX;
+        bool nowX = (g.wButtons & XINPUT_GAMEPAD_BACK) && g.bAnalogButtons[XINPUT_GAMEPAD_X] > 30;
+        if (port == 0) { if (now && !was) SpToggle(); was = now; if (nowX && !wasX) SpTest(); wasX = nowX; }
+        if (now || nowX) return;
+    }
     if (g.bAnalogButtons[XINPUT_GAMEPAD_A] > 30) b |= 0x0004;      // A
     if (g.bAnalogButtons[XINPUT_GAMEPAD_B] > 30) b |= 0x0002;      // B
     if (g.bAnalogButtons[XINPUT_GAMEPAD_X] > 30) b |= 0x0400;      // X
@@ -375,8 +386,22 @@ static DWORD Swz(DWORD x, DWORD y, DWORD w, DWORD h)
 }
 /* Textures keep the precision of their Dreamcast source: 16-bit formats stay 16-bit
  * (half the memory of 8888; the 64 MB console has little to spare after the guest's
- * RAM and VRAM). A failed create returns NULL: sdk/render.c evicts and retries. */
-static void *TexCreate(int w, int h, const uint32_t *argb, int store)
+ * RAM and VRAM). A failed create returns NULL: sdk/render.c evicts and retries.
+ * Written in 8x8 blocks: 64 texels in a row in the swizzled order, which suits the
+ * write-combined texture memory, and the order inside a block is always the same. */
+template <class Pix> static void Swizzle(Pix *dst, const Pix *src, int w, int h)
+{
+    BYTE in[64];                            // texel of the block at each place: y << 3 | x
+    for (DWORD i = 0; i < 64; i++) in[Swz(i & 7, i >> 3, 8, 8)] = (BYTE)i;
+    for (int by = 0; by < h; by += 8)
+        for (int bx = 0; bx < w; bx += 8) {
+            Pix blk[64];
+            const Pix *s = src + by * w + bx;
+            for (int i = 0; i < 64; i++) blk[i] = s[(in[i] >> 3) * w + (in[i] & 7)];
+            memcpy(dst + Swz(bx, by, w, h), blk, sizeof blk);
+        }
+}
+static void *TexCreate(int w, int h, const void *px, int store)     // w, h: 8 to 1024
 {
     static const D3DFORMAT fmts[4] = { D3DFMT_A8R8G8B8, D3DFMT_A1R5G5B5, D3DFMT_R5G6B5, D3DFMT_A4R4G4B4 };
     LPDIRECT3DTEXTURE8 t = NULL;
@@ -384,24 +409,8 @@ static void *TexCreate(int w, int h, const uint32_t *argb, int store)
     if (store < 0 || store > 3) store = 0;
     if (!s_dev || FAILED(s_dev->CreateTexture(w, h, 1, 0, fmts[store], 0, &t)) || !t) return NULL;
     if (SUCCEEDED(t->LockRect(0, &lr, NULL, 0))) {
-        if (store == RTEX_8888) {
-            DWORD *dst = (DWORD *)lr.pBits;
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++) dst[Swz(x, y, w, h)] = argb[y * w + x];
-        } else {
-            WORD *dst = (WORD *)lr.pBits;
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++) {
-                    DWORD c = argb[y * w + x], v;
-                    if (store == RTEX_1555)
-                        v = ((c >> 31) << 15) | ((c >> 9) & 0x7C00) | ((c >> 6) & 0x03E0) | ((c >> 3) & 0x001F);
-                    else if (store == RTEX_565)
-                        v = ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F);
-                    else
-                        v = ((c >> 16) & 0xF000) | ((c >> 12) & 0x0F00) | ((c >> 8) & 0x00F0) | ((c >> 4) & 0x000F);
-                    dst[Swz(x, y, w, h)] = (WORD)v;
-                }
-        }
+        if (store == RTEX_8888) Swizzle((DWORD *)lr.pBits, (const DWORD *)px, w, h);
+        else Swizzle((WORD *)lr.pBits, (const WORD *)px, w, h);
         t->UnlockRect(0);
     }
     return t;
@@ -461,6 +470,7 @@ static void TSS0(D3DTEXTURESTAGESTATETYPE st, DWORD v)
 }
 static bool SameState(const RStrip *a, const RStrip *b)
 {
+    if (a->gid == b->gid && a->gid) return true;
     return a->tex == b->tex && a->list == b->list &&
            a->blend_src == b->blend_src && a->blend_dst == b->blend_dst && a->zfunc == b->zfunc &&
            a->zwrite == b->zwrite && a->shading == b->shading && a->use_alpha == b->use_alpha &&
@@ -468,24 +478,192 @@ static bool SameState(const RStrip *a, const RStrip *b)
            a->clamp_u == b->clamp_u && a->clamp_v == b->clamp_v && a->flip_u == b->flip_u && a->flip_v == b->flip_v &&
            a->alpha_test == b->alpha_test && a->fog == b->fog && (!a->fog || a->fog_color == b->fog_color);
 }
-#define BATCH_VERTS 3000                    // a multiple of 3
-static RVertex s_batch[BATCH_VERTS];
+/* A frame's vertices are all copied to a vertex buffer before its first draw, which then
+ * only sends 16-bit indices. Two things matter for the speed:
+ *   - not inline (three whole 32-byte vertices per triangle was over 1 MB of push buffer a
+ *     frame, which xemu handles word by word);
+ *   - not a bit at a time between the draws: xemu keeps a copy of vertex memory, and when a
+ *     draw finds a page changed that this frame has already used, it stops and waits for the
+ *     PC's GPU. (Found in the Triggerheart port.)
+ * The buffers are used in turn, each only after the GPU has passed the fence set behind its
+ * last draw. A frame with more vertices than one holds is drawn in several parts. */
+#define VB_VERTS  10240                     // 320 KB each; a busy frame has about 8,000
+#define VB_COUNT  3
+#define BATCH_IDX 6000                      // a multiple of 3
+static LPDIRECT3DVERTEXBUFFER8 s_vb[VB_COUNT];
+static RVertex *s_vbMem[VB_COUNT];
+static DWORD s_vbFence[VB_COUNT];
+static bool s_vbFenced[VB_COUNT];
+static int s_vbN = -1, s_vbCur;             // s_vbN: buffers made, -1 = not tried yet
+static int s_partEnd;                       // strips up to here are in the current buffer ...
+static WORD s_vbAt[TA_MAX_STRIPS + 1];      // ... each at this vertex
+static WORD s_idx[BATCH_IDX];
+static void VbInit()
+{
+    for (s_vbN = 0; s_vbN < VB_COUNT; s_vbN++) {
+        BYTE *p = NULL;
+        if (FAILED(s_dev->CreateVertexBuffer(VB_VERTS * sizeof(RVertex), D3DUSAGE_WRITEONLY, RFVF, D3DPOOL_DEFAULT, &s_vb[s_vbN]))) break;
+        if (FAILED(s_vb[s_vbN]->Lock(0, 0, &p, 0)) || !p) { s_vb[s_vbN]->Release(); break; }
+        s_vb[s_vbN]->Unlock();              // (the memory stays where it is on the Xbox)
+        s_vbMem[s_vbN] = (RVertex *)p;
+    }
+    if (s_vbN < 2) s_vbN = 0;               // no memory: draw inline
+}
+static void DrawStripUP(const RVertex *v, int count)
+{
+    s_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, count - 2, v, sizeof(RVertex));
+}
+/* The draws from the current buffer are all sent. */
+static void VbDone()
+{
+    s_vbFence[s_vbCur] = s_dev->InsertFence(); s_vbFenced[s_vbCur] = true;
+}
+/* Copy the vertices of strips from `from` on, as many as fit, to the next buffer. */
+static void VbFill(const RFrame *f, int from)
+{
+    int pos = 0, i = from;
+    s_vbCur = (s_vbCur + 1) % s_vbN;
+    if (s_vbFenced[s_vbCur]) { s_dev->BlockOnFence(s_vbFence[s_vbCur]); s_vbFenced[s_vbCur] = false; }
+    while (i < f->ns && pos + f->s[i].count <= VB_VERTS) {
+        int first = f->s[i].first, end = first, at = pos;     // strips that follow each other go in one copy
+        while (i < f->ns && f->s[i].first == end && pos + f->s[i].count <= VB_VERTS) {
+            s_vbAt[i] = (WORD)pos;
+            pos += f->s[i].count; end += f->s[i].count; i++;
+        }
+        memcpy(&s_vbMem[s_vbCur][at], &f->v[first], (size_t)(end - first) * sizeof(RVertex));
+    }
+    s_partEnd = i;
+    s_dev->FlushVertexCache();              // it may still hold this buffer's old vertices
+    s_dev->SetStreamSource(0, s_vb[s_vbCur], sizeof(RVertex));
+}
 static void DrawBatch(const RFrame *f, int from, int to)
 {
-    if (to - from == 1) {                   // a lone strip: draw it as is
-        const RStrip *s = &f->s[from];
-        s_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, s->count - 2, &f->v[s->first], sizeof(RVertex));
-        return;
-    }
-    int n = 0;
-    for (int k = from; k < to; k++) {
-        const RVertex *v = &f->v[f->s[k].first];
-        for (int t = 0; t + 2 < f->s[k].count; t++) {
-            if (n + 3 > BATCH_VERTS) { s_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, n / 3, s_batch, sizeof(RVertex)); n = 0; }
-            s_batch[n++] = v[t]; s_batch[n++] = v[t + 1]; s_batch[n++] = v[t + 2];
+    while (from < to) {
+        if (from >= s_partEnd && s_vbN) {
+            if (s_partEnd) VbDone();
+            VbFill(f, from);
         }
+        if (!s_vbN || from >= s_partEnd) {  // no buffers, or a strip too long for one
+            DrawStripUP(&f->v[f->s[from].first], f->s[from].count);
+            from++;
+            if (s_vbN) s_partEnd = from;
+            continue;
+        }
+        int end = to < s_partEnd ? to : s_partEnd, n = 0;
+        // always lists, also for a lone strip: another primitive type is another set of shaders in xemu
+        for (; from < end; from++) {
+            int at = s_vbAt[from];
+            for (int t = f->s[from].count - 2; t > 0; t--, at++) {
+                if (n + 3 > BATCH_IDX) { s_dev->DrawIndexedVertices(D3DPT_TRIANGLELIST, n, s_idx); n = 0; }
+                s_idx[n] = (WORD)at; s_idx[n + 1] = (WORD)(at + 1); s_idx[n + 2] = (WORD)(at + 2);
+                n += 3;
+            }
+        }
+        if (n) s_dev->DrawIndexedVertices(D3DPT_TRIANGLELIST, n, s_idx);
     }
-    if (n) s_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, n / 3, s_batch, sizeof(RVertex));
+}
+
+/* ---- speed readout (Back + Y) ----------------------------------------------------
+ * Where a frame's time goes, averaged over about a second, in milliseconds:
+ * GAME the game's own code, IDLE its waiting, BUILD sdk/render.c, DRAW the D3D calls,
+ * SHOW waiting in Present for the GPU and the vertical blank; TOP the most GAME + BUILD +
+ * DRAW any one frame took in the last five seconds or so. */
+enum { SP_GAME, SP_IDLE, SP_BUILD, SP_DRAW, SP_SHOW, SP_N };
+static LARGE_INTEGER s_spLast, s_spFreq;
+static unsigned long s_spSum[SP_N], s_spFrames, s_spVerts, s_spDraws;
+static unsigned long s_spWork, s_spTop[5];  // this frame's work; the worst frame in each of the last seconds
+static int s_spTopN;
+static bool s_spOn;
+/* Back + X, with the readout on: leave something out, to see what the time goes into.
+ * 1 nothing is drawn, 2 no translucent shapes, 3 all shapes in one state (no textures, no
+ * blending, a single draw call or two). 0 the game as it is. */
+static int s_spTest;
+static LPDIRECT3DTEXTURE8 s_spTex[2];
+static int s_spCur;
+#define SP_W 192
+#define SP_H 30
+/* The time since the last mark belongs to `what`. */
+static void SpMark(int what)
+{
+    LARGE_INTEGER now;
+    if (!s_spOn) return;
+    QueryPerformanceCounter(&now);
+    unsigned long d = (unsigned long)(now.QuadPart - s_spLast.QuadPart);
+    s_spSum[what] += d;
+    if (what == SP_GAME || what == SP_BUILD || what == SP_DRAW) s_spWork += d;
+    s_spLast = now;
+}
+static void SpTest() { if (s_spOn) s_spTest = (s_spTest + 1) & 3; }
+static void SpToggle()
+{
+    s_spOn = !s_spOn; s_spTest = 0;
+    memset(s_spSum, 0, sizeof s_spSum); s_spFrames = s_spVerts = s_spDraws = 0;
+    memset(s_spTop, 0, sizeof s_spTop); s_spWork = 0;
+    QueryPerformanceFrequency(&s_spFreq); QueryPerformanceCounter(&s_spLast);
+}
+static void SpTenths(char *line, const char *name, unsigned long tenths)
+{
+    char num[12];
+    strcat(line, name); strcat(line, " "); Dec(num, tenths / 10); strcat(line, num);
+    strcat(line, "."); Dec(num, tenths % 10); strcat(line, num); strcat(line, " ");
+}
+static void SpText()                        // a new text about once a second
+{
+    static const char *const name[SP_N] = { "GAME", "IDLE", "BUILD", "DRAW", "SHOW" };
+    char line[3][64], num[12];
+    unsigned long total = 0, n = s_spFrames;
+    double per;
+    D3DLOCKED_RECT lr;
+    for (int i = 0; i < SP_N; i++) total += s_spSum[i];
+    if (!n || !s_spFreq.QuadPart || (s_spTex[s_spCur] && total < (unsigned long)s_spFreq.QuadPart)) return;
+    per = 10000.0 / ((double)s_spFreq.QuadPart * n);        // counts -> tenths of a millisecond per frame
+    line[0][0] = line[1][0] = line[2][0] = 0;
+    SpTenths(line[0], "FPS", (unsigned long)(10.0 * n * (double)s_spFreq.QuadPart / total + 0.5));
+    SpTenths(line[0], name[SP_GAME], (unsigned long)(s_spSum[SP_GAME] * per + 0.5));
+    SpTenths(line[1], name[SP_BUILD], (unsigned long)(s_spSum[SP_BUILD] * per + 0.5));
+    SpTenths(line[1], name[SP_DRAW], (unsigned long)(s_spSum[SP_DRAW] * per + 0.5));
+    SpTenths(line[2], name[SP_IDLE], (unsigned long)(s_spSum[SP_IDLE] * per + 0.5));
+    SpTenths(line[2], name[SP_SHOW], (unsigned long)(s_spSum[SP_SHOW] * per + 0.5));
+    {
+        unsigned long top = 0;
+        for (int i = 0; i < 5; i++) if (s_spTop[i] > top) top = s_spTop[i];
+        SpTenths(line[2], "TOP", (unsigned long)(top * per * n + 0.5));
+        s_spTopN = (s_spTopN + 1) % 5; s_spTop[s_spTopN] = 0;
+    }
+    strcat(line[0], "V "); Dec(num, s_spVerts / n); strcat(line[0], num);
+    strcat(line[1], "D "); Dec(num, s_spDraws / n); strcat(line[1], num);
+    if (s_spTest) { strcat(line[1], " T"); Dec(num, (unsigned long)s_spTest); strcat(line[1], num); }
+    memset(s_spSum, 0, sizeof s_spSum); s_spFrames = s_spVerts = s_spDraws = 0;
+    s_spCur ^= 1;
+    LPDIRECT3DTEXTURE8 &t = s_spTex[s_spCur];
+    if (!t && FAILED(s_dev->CreateTexture(SP_W, SP_H, 1, 0, D3DFMT_LIN_X8R8G8B8, 0, &t))) { t = NULL; return; }
+    if (FAILED(t->LockRect(0, &lr, NULL, 0))) return;
+    for (int y = 0; y < SP_H; y++) memset((BYTE *)lr.pBits + y * lr.Pitch, 0, SP_W * 4);
+    for (int ln = 0; ln < 3; ln++)
+        for (int i = 0; line[ln][i] && i * 6 + 6 <= SP_W; i++) {
+            const unsigned char *g = Glyph(line[ln][i]);
+            for (int gy = 0; gy < 7; gy++)
+                for (int gx = 0; gx < 5; gx++)
+                    if (g[gy] & (0x10 >> gx)) ((DWORD *)((BYTE *)lr.pBits + (ln * 10 + 1 + gy) * lr.Pitch))[i * 6 + gx] = 0xFFFFFF60;
+        }
+    t->UnlockRect(0);
+}
+static void SpDraw()
+{
+    LPDIRECT3DTEXTURE8 t = s_spTex[s_spCur];
+    if (!t) return;
+    const float x0 = 639.5f - SP_W * 2, x1 = 639.5f, y0 = 479.5f - SP_H * 2, y1 = 479.5f;
+    const RVertex q[4] = {
+        { x0, y0, 0.5f, 1, 0xFFFFFFFF, 0xFF000000, 0, 0 },    { x1, y0, 0.5f, 1, 0xFFFFFFFF, 0xFF000000, SP_W, 0 },
+        { x0, y1, 0.5f, 1, 0xFFFFFFFF, 0xFF000000, 0, SP_H }, { x1, y1, 0.5f, 1, 0xFFFFFFFF, 0xFF000000, SP_W, SP_H } };
+    RS(D3DRS_ZENABLE, D3DZB_FALSE); RS(D3DRS_ZWRITEENABLE, FALSE);
+    RS(D3DRS_ALPHABLENDENABLE, FALSE); RS(D3DRS_ALPHATESTENABLE, FALSE); RS(D3DRS_SPECULARENABLE, FALSE); RS(D3DRS_FOGENABLE, FALSE);
+    s_dev->SetTexture(0, t); s_curTex = t;
+    TSS0(D3DTSS_COLOROP, D3DTOP_SELECTARG1); TSS0(D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    TSS0(D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); TSS0(D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+    TSS0(D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP); TSS0(D3DTSS_ADDRESSV, D3DTADDRESS_CLAMP);
+    TSS0(D3DTSS_MINFILTER, D3DTEXF_POINT); TSS0(D3DTSS_MAGFILTER, D3DTEXF_POINT); TSS0(D3DTSS_MIPFILTER, D3DTEXF_NONE);
+    DrawStripUP(q, 4);
 }
 
 static void DrawFrame(const RFrame *f, bool present = true)
@@ -494,6 +672,9 @@ static void DrawFrame(const RFrame *f, bool present = true)
     s_dev->BeginScene();
     StateCacheReset();
     s_dev->SetVertexShader(RFVF);
+    s_dev->SetIndices(NULL, 0);
+    if (s_vbN < 0) VbInit();
+    s_partEnd = 0;
     RS(D3DRS_CULLMODE, D3DCULL_NONE);
     RS(D3DRS_LIGHTING, FALSE);
     RS(D3DRS_ZENABLE, D3DZB_TRUE);
@@ -507,9 +688,11 @@ static void DrawFrame(const RFrame *f, bool present = true)
     for (int i = 0; i < f->ns; ) {
         const RStrip *s = &f->s[i];
         int j = i + 1;
-        while (j < f->ns && SameState(s, &f->s[j])) j++;
+        while (j < f->ns && (s_spTest == 3 || SameState(s, &f->s[j]))) j++;
         LPDIRECT3DTEXTURE8 t = (LPDIRECT3DTEXTURE8)s->tex;
         bool trans = s->list == TA_TRANS;
+        if (s_spTest == 1 || (s_spTest == 2 && trans)) { i = j; continue; }
+        if (s_spTest == 3) t = NULL;
         RS(D3DRS_ZFUNC, ZFuncOf(s->zfunc));
         RS(D3DRS_ZWRITEENABLE, s->zwrite ? TRUE : FALSE);
         RS(D3DRS_ALPHABLENDENABLE, trans ? TRUE : FALSE);
@@ -568,10 +751,15 @@ static void DrawFrame(const RFrame *f, bool present = true)
             TSS0(D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
         }
         DrawBatch(f, i, j);
+        s_spDraws++;
         i = j;
     }
+    if (s_partEnd && s_vbN) VbDone();
+    if (s_spOn && present) { s_spFrames++; s_spVerts += (unsigned long)f->nv; SpText(); SpDraw(); }
     s_dev->EndScene();
-    if (present) s_dev->Present(NULL, NULL, NULL, NULL);
+    SpMark(SP_DRAW);
+    if (present) { if (s_spWork > s_spTop[s_spTopN]) s_spTop[s_spTopN] = s_spWork; s_spWork = 0; }
+    if (present) { s_dev->Present(NULL, NULL, NULL, NULL); SpMark(SP_SHOW); }
 }
 
 /* Each guest frame (STARTRENDER): draw what the game sent, then start a new list.
@@ -609,12 +797,14 @@ static void Status()
 }
 /* Render to texture (sdk/render.h): draw into the back buffer without showing it,
  * then copy the clip rectangle into emulated VRAM in the game's format. */
-static uint32_t s_rttPix[640 * 480];
+static uint32_t *s_rttPix;                  // 1.2 MB, only if the game ever renders to a texture
 static void RenderToTexture(const RFrame *f, int w, int h)
 {
     LPDIRECT3DSURFACE8 bb = NULL;
     D3DLOCKED_RECT lr;
     DrawFrame(f, false);
+    if (!s_rttPix) s_rttPix = (uint32_t *)HeapAlloc(GetProcessHeap(), 0, 640 * 480 * 4);
+    if (!s_rttPix) return;
     s_dev->BlockUntilIdle();
     if (FAILED(s_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || !bb) return;
     if (SUCCEEDED(bb->LockRect(&lr, NULL, D3DLOCK_READONLY))) {
@@ -629,8 +819,10 @@ static void OnRender(void)
 {
     s_frames++;
     if (s_dev) {
+        SpMark(SP_GAME);
         const RFrame *f = render_build(ta_frame());
         int rw, rh;
+        SpMark(SP_BUILD);
         if (render_rtt(&rw, &rh)) RenderToTexture(f, rw, rh);
         else if (f->ns) { s_gameShown = true; s_emptyRun = 0; DrawFrame(f); }
         else if (s_gameShown) s_emptyRun++;     // rendering, but nothing in the frame
@@ -693,10 +885,13 @@ extern "C" void plat_fiber_switch(plat_fiber to)
     SwitchToFiber(to);
 }
 
+extern "C" void plat_idle(void) { SpMark(SP_GAME); Sleep(0); SpMark(SP_IDLE); }
 extern "C" void plat_wait_vblank(void)
 {
     s_vblankWaits++;
+    SpMark(SP_GAME);
     if (s_dev) s_dev->BlockUntilVerticalBlank();
+    SpMark(SP_IDLE);
 }
 
 // Disc files: the extracted disc lives in D:\data\disc (Media\data\disc in the repo).

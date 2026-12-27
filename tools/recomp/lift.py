@@ -267,3 +267,23 @@ def lift(ins, img):
         return [f'sh4_fmov_load({n}, {addr_expr(src)});']
 
     raise Unsupported(ins.mn)
+
+# ---- fixed FPU mode -------------------------------------------------------------
+# Functions that never write FPSCR run in the ABI's mode (PR = 0, SZ = 0; checked at
+# entry in SH4_CALLSTACK builds), so their FPU code needs neither the double-precision
+# nor the 64-bit-move form.
+_FIX = re.compile(r'\bsh4_(fadd|fsub|fmul|fdiv|fcmpeq|fcmpgt|fneg|fabs|fsqrt|float|ftrc)\(')
+def fix_fpu(line):
+    line = _FIX.sub(r'sh4_\1_s(', line)
+    line = re.sub(r'sh4_fmov_rr\((\d+), (\d+)\);', r'FRI(\2) = FRI(\1);', line)
+    line = re.sub(r'sh4_fmov_size\(\)', '4u', line)
+    line = re.sub(r'^R\((\d+)\) \+= sh4_fmov_load\((\d+), (R\(\d+\))\);$', r'FRI(\2) = RD32(\3); R(\1) += 4u;', line)
+    line = re.sub(r'sh4_fmov_load\((\d+), (.*)\);$', r'FRI(\1) = RD32(\2);', line)
+    line = re.sub(r'sh4_fmov_store\((\d+), (.*)\);$', r'WR32(\2, FRI(\1));', line)
+    return line
+
+# The same where FPSCR.SZ is known to be 1 (recomp.py, fpu_modes).
+def fix_fpu64(line):
+    line = re.sub(r'sh4_fmov_size\(\)', '8u', line)
+    line = re.sub(r'sh4_fmov_(rr|load|store)\(', r'sh4_fmov64_\1(', line)
+    return fix_fpu(line)

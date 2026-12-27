@@ -12,6 +12,9 @@
 
 Sh4Ctx   g_ctx;
 uint8_t *g_ram;
+#if defined(_M_IX86) || defined(__i386__)
+uintptr_t g_ram_p1;
+#endif
 #if defined(SH4_CALLSTACK)
 uint32_t g_callstack[SH4_CALLSTACK_MAX];
 int      g_callstack_depth;
@@ -35,9 +38,15 @@ extern const Sh4FnEntry g_functab[];
 static struct { uint32_t addr; Sh4Fn fn; } s_native[MAX_NATIVE];
 static unsigned s_native_count;
 
+/* sh4_lookup's answers are kept: indirect calls go to the same few places thousands of
+ * times a frame. */
+#define LOOKUPS 1024
+static struct { uint32_t addr; Sh4Fn fn; } s_lookup[LOOKUPS];
+
 void sh4_register_native(uint32_t addr, Sh4Fn fn)
 {
     unsigned i;
+    memset(s_lookup, 0, sizeof s_lookup);
     for (i = 0; i < s_native_count; i++)
         if (s_native[i].addr == addr) { s_native[i].fn = fn; return; }
     if (s_native_count < MAX_NATIVE) { s_native[s_native_count].addr = addr; s_native[s_native_count].fn = fn; s_native_count++; }
@@ -60,7 +69,7 @@ static void fault(const char *what, uint32_t a, uint32_t b)
 /* For the native layer: stop with a message (same path as a fault). */
 void sh4_report(const char *what, uint32_t a, uint32_t b) { fault(what, a, b); }
 
-Sh4Fn sh4_lookup(uint32_t addr)
+static Sh4Fn lookup(uint32_t addr)
 {
     unsigned lo = 0, hi = g_functab_count, i;
     addr = (addr & 0x1FFFFFFFu) | 0x80000000u;      /* P1/P2 aliases of the same code */
@@ -73,6 +82,13 @@ Sh4Fn sh4_lookup(uint32_t addr)
     }
     if (lo < g_functab_count && g_functab[lo].addr == addr) return g_functab[lo].fn;
     return 0;
+}
+
+Sh4Fn sh4_lookup(uint32_t addr)
+{
+    unsigned h = ((addr >> 1) ^ (addr >> 11)) & (LOOKUPS - 1);
+    if (s_lookup[h].addr != addr || !s_lookup[h].fn) { Sh4Fn fn = lookup(addr); if (!fn) return 0; s_lookup[h].fn = 0; s_lookup[h].addr = addr; s_lookup[h].fn = fn; }
+    return s_lookup[h].fn;
 }
 
 void SH4_CALL sh4_dispatch(Sh4Ctx *c, uint32_t addr)
@@ -155,17 +171,18 @@ void sh4_tlb_remove(int index)
     if (index >= 0 && index < s_tlb_count) s_tlb[index].size = 0;
 }
 
-static uint32_t p4_value(uint32_t a);
-static int mmu_on(void) { return (p4_value(0xFF000010u) & 1u) != 0; }
+static int s_mmu_on;                    /* MMUCR.AT (kept by p4_write) */
+static int mmu_on(void) { return s_mmu_on; }
 
-void sh4_pref(Sh4Ctx *c, uint32_t a)
+void sh4_vram_written(uint32_t off, uint32_t len);
+void sh4_pref_sq(uint32_t a)
 {
-    (void)c;
-    if ((a & 0xFC000000u) == 0xE0000000u) {
-        int q = (a >> 5) & 1, i;
-        uint32_t dst;
-        if (mmu_on()) {
-            uint32_t v = a & 0xFFFFFFE0u;
+    int q = (a >> 5) & 1, i;
+    uint32_t dst, t0;
+    if (mmu_on()) {
+        static int last;                                  /* the mapping used last: nearly always the one again */
+        uint32_t v = a & 0xFFFFFFE0u;
+        if (last >= s_tlb_count || v - s_tlb[last].vaddr >= s_tlb[last].size) {
             for (i = 0; i < s_tlb_count; i++)
                 if (v - s_tlb[i].vaddr < s_tlb[i].size) break;
             if (i == s_tlb_count) {
@@ -175,24 +192,38 @@ void sh4_pref(Sh4Ctx *c, uint32_t a)
 #endif
                 fault("store queue: no MMU mapping", a, 0); return;
             }
-            dst = s_tlb[i].paddr + (v - s_tlb[i].vaddr);
-        } else {
-            dst = (a & 0x03FFFFE0u) | ((s_qacr[q] & 0x1Cu) << 24);
+            last = i;
         }
-        {
-            uint32_t t0 = 0xA0000000u | (dst & 0x1FFFFFFFu);
-            if (is_ta_poly(t0)) {                         /* polygon data: whole block to the TA parser */
-                if (s_ta_hook) s_ta_hook(s_sq[q]);
-                return;
-            }
-        }
-        for (i = 0; i < 8; i++) {
-            uint32_t t = 0xA0000000u | ((dst + i * 4) & 0x1FFFFFFFu);
-            if (SH4_IS_RAM(t)) *(uint32_t *)SH4_RAMP(t) = s_sq[q][i];
-            else sh4_slow_w32(t, s_sq[q][i]);
+        dst = s_tlb[last].paddr + (v - s_tlb[last].vaddr);
+    } else {
+        dst = (a & 0x03FFFFE0u) | ((s_qacr[q] & 0x1Cu) << 24);
+    }
+    t0 = 0xA0000000u | (dst & 0x1FFFFFFFu);
+    if (is_ta_poly(t0)) {                                 /* polygon data: whole block to the TA parser */
+        if (s_ta_hook) s_ta_hook(s_sq[q]);
+        return;
+    }
+    if (SH4_IS_RAM(t0)) { memcpy(SH4_RAMP(t0), s_sq[q], 32); return; }      /* 32 bytes, aligned: never past the end */
+    {   /* a texture going to VRAM */
+        uint32_t p = t0 & 0x1FFFFFFFu, o = p & 0x7FFFE0u;
+        if ((p >= 0x04000000u && p < 0x05000000u) || (p >= 0x11000000u && p < 0x12000000u)) {
+            memcpy(g_vram + o, s_sq[q], 32); sh4_vram_written(o, 32); return;
         }
     }
+    for (i = 0; i < 8; i++) sh4_slow_w32(t0 + (uint32_t)i * 4u, s_sq[q][i]);
 }
+
+uint32_t sh4_sq_target(uint32_t a, uint32_t size)
+{
+    int i;
+    if ((a & 0xFC000000u) != 0xE0000000u) return 0;
+    if (!mmu_on()) return size <= 32u ? 0xA0000000u | (((a & 0x03FFFFE0u) | ((s_qacr[(a >> 5) & 1] & 0x1Cu) << 24)) & 0x1FFFFFFFu) | (a & 31u) : 0;
+    for (i = 0; i < s_tlb_count; i++)
+        if (a - s_tlb[i].vaddr < s_tlb[i].size)
+            return a - s_tlb[i].vaddr + size <= s_tlb[i].size ? 0xA0000000u | ((s_tlb[i].paddr + (a - s_tlb[i].vaddr)) & 0x1FFFFFFFu) : 0;
+    return 0;
+}
+int sh4_sq_is_ta(uint32_t a) { uint32_t t = sh4_sq_target(a, 32); return t && is_ta_poly(t); }
 
 /* ---- YUV converter (TA path 10800000-10FFFFFF) ------------------------------
  * Sofdec movies send decoded frames here as macroblocks: YUV420 = 384 bytes (U 8x8,
@@ -284,7 +315,6 @@ static uint32_t *p4_slot(uint32_t a)
     fault("P4 register file full", a, 0);
     return 0;
 }
-static uint32_t p4_value(uint32_t a) { return *p4_slot(a & ~3u); }
 
 /* ---- TMU (timer unit) ------------------------------------------------------
  * Three down-counters at Pφ (50 MHz) / 4, 16, 64, 256 or 1024, from the platform's
@@ -297,7 +327,6 @@ static uint32_t p4_value(uint32_t a) { return *p4_slot(a & ~3u); }
 static unsigned long long (*s_clock_us)(void);
 static struct { unsigned long long base; uint32_t cnt; int running; } s_tmu[3];
 int g_tmu_armed;
-unsigned g_irq_countdown;
 void sh4_set_clock(unsigned long long (*us)(void)) { s_clock_us = us; }
 
 unsigned long long sh4_clock_us(void) { return s_clock_us ? s_clock_us() : 0; }
@@ -320,7 +349,7 @@ static void tmu_update(int ch)
         unsigned long long k = ticks - s_tmu[ch].cnt - 1, period = (unsigned long long)*p4_slot(TMU_REG(ch, 0)) + 1;
         s_tmu[ch].cnt = (uint32_t)(*p4_slot(TMU_REG(ch, 0)) - (uint32_t)(k % period));
         *p4_slot(TMU_REG(ch, 2)) |= 0x100u;        /* UNF */
-        if (*p4_slot(TMU_REG(ch, 2)) & 0x20u) g_irq_check = 1;
+        if (*p4_slot(TMU_REG(ch, 2)) & 0x20u) { g_irq_check = 1; g_ctx.poll = 0; }
     }
 }
 static void tmu_armed_update(void)
@@ -395,6 +424,7 @@ static int p4_write(uint32_t a, uint32_t v)
     if (tmu_write(a & ~3u, v)) return 1;
     if (a == 0xFF000038u) sh4_set_qacr(0, v);
     if (a == 0xFF00003Cu) sh4_set_qacr(1, v);
+    if ((a & ~3u) == 0xFF000010u) s_mmu_on = (int)(v & 1u);      /* MMUCR.AT */
     *p4_slot(a & ~3u) = v;
     return 1;
 }
@@ -454,6 +484,18 @@ static void g2_dma_start(int ch)
  * textures this way. Copied at once; "PVR DMA end" (SB_ISTNRM bit 11) is raised.
  * (Bit 6 is the YUV converter's end: raising that instead left KAMUI2's texture queue
  * waiting for its event 0x11 forever - the freeze loading RESULT\RESULT.PVM.) */
+/* Whole runs of texture data: from main RAM to VRAM where that is one straight piece
+ * (the 64-bit path and the TA's texture path). 0 = not such a place. */
+static int copy_to_vram(uint32_t dst, uint32_t src, uint32_t len)
+{
+    uint32_t p = dst & 0x1FFFFFFFu, o = p & 0x7FFFFFu;
+    if (!((p >= 0x04000000u && p < 0x05000000u) || (p >= 0x11000000u && p < 0x12000000u))) return 0;
+    if (!len || o + len > 0x800000u || !SH4_IS_RAM(src) || (src & 0xFFFFFFu) + len > 0x1000000u) return 0;
+    memcpy(g_vram + o, SH4_RAMP(src), len);
+    sh4_vram_written(o, len);
+    return 1;
+}
+
 static void pvr_dma_start(void)
 {
     uint32_t pvr = BUS(0x7C00u) & 0x1FFFFFE0u, sys = (BUS(0x7C04u) & 0x1FFFFFE0u) | 0x80000000u;
@@ -461,6 +503,7 @@ static void pvr_dma_start(void)
 #ifndef _XBOX
     if (getenv("CCS_TRACE_DMA")) fprintf(stderr, "   pvr dma %08X %s %08X len %X\n", (unsigned)sys, BUS(0x7C0Cu) & 1 ? "<-" : "->", (unsigned)pvr, (unsigned)len);
 #endif
+    if (!(BUS(0x7C0Cu) & 1) && copy_to_vram(pvr, sys, len & ~3u)) len = 0;
     for (i = 0; i + 4 <= len; i += 4) {
         uint32_t pa = 0xA0000000u | ((pvr + i) & 0x1FFFFFFFu);
         if (BUS(0x7C0Cu) & 1) WR32(sys + i, sh4_slow_r32(pa));
@@ -482,6 +525,7 @@ static void ch2_dma_start(void)
 #ifndef _XBOX
     if (getenv("CCS_TRACE_DMA")) fprintf(stderr, "   ch2 dma %08X -> %08X len %X (DMATCR2 %X)\n", (unsigned)src, (unsigned)dst, (unsigned)len, (unsigned)*p4_slot(0xFFA00028u));
 #endif
+    if (!copy_to_vram(dst, src, len & ~31u))
     for (i = 0; i + 32 <= len; i += 32) {
         int k;
         for (k = 0; k < 8; k++) blk[k] = RD32(src + i + 4u * (uint32_t)k);
@@ -517,7 +561,7 @@ static uint32_t asic_pending(int level)        /* level 6, 4 or 2 */
 }
 static void irq_update(void)
 {
-    if (asic_pending(6) | asic_pending(4) | asic_pending(2)) g_irq_check = 1;
+    if (asic_pending(6) | asic_pending(4) | asic_pending(2)) { g_irq_check = 1; g_ctx.poll = 0; }
 }
 static int s_irq_busy;
 unsigned long g_holly_count[22];        /* events raised per SB_ISTNRM bit (freeze screen) */
@@ -538,6 +582,12 @@ static void (*s_irq_exit_hook)(Sh4Ctx *c);
 int sh4_in_irq(void) { return s_irq_busy; }
 void sh4_set_irq_exit_hook(void (*hook)(Sh4Ctx *c)) { s_irq_exit_hook = hook; }
 
+void sh4_irq_tick(Sh4Ctx *c)
+{
+    static unsigned n;
+    c->poll = 64;
+    if (g_irq_check || (g_tmu_armed && !(++n & 15u))) sh4_irq_poll(c);
+}
 void sh4_irq_poll(Sh4Ctx *c)
 {
 #define busy s_irq_busy
@@ -681,6 +731,10 @@ static void slow_write(uint32_t a, uint32_t v, int size)
             }
         }
 #endif
+#if !defined(_XBOX)
+        if (getenv("CCS_TRACE_SCENE") && (r == 0x144u / 4 || r == 0x128u / 4 || r == 0x20u / 4 || r == 0x14u / 4))
+            fprintf(stderr, "   reg %03X <- %08X irq %d\n", (unsigned)(r * 4), (unsigned)v, sh4_in_irq());
+#endif
         g_pvrregs[r] = v;
         if (r == 0x148u / 4u) yuv_init();                     /* TA_YUV_TEX_BASE: a new frame */
         if (r == 0x14u / 4u) {                                /* STARTRENDER */
@@ -713,12 +767,17 @@ static void slow_write(uint32_t a, uint32_t v, int size)
     if (s_whook) { s_whook(a, v, size); return; }
     fault("write", a, v);
 }
-uint32_t sh4_slow_r8(uint32_t a)  { return slow_read(a, 1) & 0xFFu; }
-uint32_t sh4_slow_r16(uint32_t a) { return slow_read(a, 2) & 0xFFFFu; }
-uint32_t sh4_slow_r32(uint32_t a) { return slow_read(a, 4); }
-void sh4_slow_w8(uint32_t a, uint32_t v)  { slow_write(a, v & 0xFFu, 1); }
-void sh4_slow_w16(uint32_t a, uint32_t v) { slow_write(a, v & 0xFFFFu, 2); }
-void sh4_slow_w32(uint32_t a, uint32_t v) { slow_write(a, v, 4); }
+uint32_t sh4_slow_r8(uint32_t a)  { if (SH4_IS_RAM(a)) return *SH4_RAMP(a); return slow_read(a, 1) & 0xFFu; }
+uint32_t sh4_slow_r16(uint32_t a) { if (SH4_IS_RAM(a)) return *(uint16_t *)SH4_RAMP(a); return slow_read(a, 2) & 0xFFFFu; }
+uint32_t sh4_slow_r32(uint32_t a) { if (SH4_IS_RAM(a)) return *(uint32_t *)SH4_RAMP(a); return slow_read(a, 4); }
+void sh4_slow_w8(uint32_t a, uint32_t v)  { if (SH4_IS_RAM(a)) { *SH4_RAMP(a) = (uint8_t)v; return; } slow_write(a, v & 0xFFu, 1); }
+void sh4_slow_w16(uint32_t a, uint32_t v) { if (SH4_IS_RAM(a)) { *(uint16_t *)SH4_RAMP(a) = (uint16_t)v; return; } slow_write(a, v & 0xFFFFu, 2); }
+void sh4_slow_w32(uint32_t a, uint32_t v)
+{
+    if ((a & 0xFC000000u) == 0xE0000000u) { s_sq[(a >> 5) & 1][(a >> 2) & 7] = v; return; }     /* store queue: by far the most */
+    if (SH4_IS_RAM(a)) { *(uint32_t *)SH4_RAMP(a) = v; return; }
+    slow_write(a, v, 4);
+}
 
 /* ---- FSCA ----------------------------------------------------------------- */
 /* FPUL bits 15..0 are the angle (65536 = 2*pi). The hardware uses a table with
@@ -735,16 +794,26 @@ static void build_sin(void)
 void sh4_fsca(Sh4Ctx *c, int n)
 {
     uint32_t ang = g_ctx.fpul & 0xFFFFu;
-    float s0, s1, c0, c1, f;
+    __m128 f, s0, c0;
     unsigned i, j;
     if (!s_sin_ready) build_sin();
-    i = ang >> 6; f = (float)(ang & 63) / 64.0f;
+    i = ang >> 6; f = _mm_mul_ss(_mm_cvtsi32_ss(_mm_setzero_ps(), (int)(ang & 63)), _mm_set_ss(1.0f / 64.0f));
     j = (i + 256) & 1023;                              /* cos = sin(x + 90 deg) */
-    s0 = s_sin[i]; s1 = s_sin[i + 1];
-    c0 = s_sin[j]; c1 = s_sin[j + 1];
-    FR(n)     = s0 + (s1 - s0) * f;
-    FR(n + 1) = c0 + (c1 - c0) * f;
+    s0 = SS(s_sin[i]); c0 = SS(s_sin[j]);
+    SS_PUT(FR(n), _mm_add_ss(s0, _mm_mul_ss(_mm_sub_ss(SS(s_sin[i + 1]), s0), f)));
+    SS_PUT(FR(n + 1), _mm_add_ss(c0, _mm_mul_ss(_mm_sub_ss(SS(s_sin[j + 1]), c0), f)));
 }
+
+void SH4_CALL sh4_ftrc_double(Sh4Ctx *c, int n)
+{
+    double d = sh4_getdr(c, n);
+    if (d != d) c->fpul = 0x80000000u;
+    else if (d >= 2147483647.0) c->fpul = 0x7FFFFFFFu;
+    else if (d <= -2147483648.0) c->fpul = 0x80000000u;
+    else c->fpul = (uint32_t)(int32_t)d;
+}
+/* A function compiled for the usual FPU mode was entered in another one (debug builds). */
+void sh4_bad_fpu(Sh4Ctx *c) { fault("function entered with FPSCR.PR/SZ set (needs the general FPU form)", c->pr, c->fpscr); }
 
 /* ---- startup ---------------------------------------------------------- */
 int sh4_init(const void *image, uint32_t size, uint32_t load_addr)
@@ -753,6 +822,17 @@ int sh4_init(const void *image, uint32_t size, uint32_t load_addr)
     if (!g_aram) g_aram = (uint8_t *)calloc(1, 2u << 20);
     if (!g_vram) g_vram = (uint8_t *)calloc(1, 8u << 20);
     if (!g_ram || !g_aram || !g_vram) return -1;
+#if defined(_M_IX86) || defined(__i386__)
+    g_ram_p1 = (uintptr_t)g_ram - 0x8C000000u;
+#endif
+#if !defined(_XBOX)
+    if (getenv("CCS_DIRTY")) {                /* memory as a console might leave it */
+        uint32_t i, x = (uint32_t)atoi(getenv("CCS_DIRTY")) * 2654435761u + 1u;
+        for (i = 0x10000; i < (16u << 20); i += 4) { x = x * 1664525u + 1013904223u; *(uint32_t *)(g_ram + i) = x; }
+        for (i = 0; i < (2u << 20); i += 4) { x = x * 1664525u + 1013904223u; *(uint32_t *)(g_aram + i) = x; }
+        for (i = 0; i < (8u << 20); i += 4) { x = x * 1664525u + 1013904223u; *(uint32_t *)(g_vram + i) = x; }
+    }
+#endif
     /* read-only identification registers in the bus-control block */
     s_busregs[(0x005F689Cu - 0x005F6800u) >> 2] = 0x11;
     g_pvrregs[0] = 0x17FD11DBu;                              /* PowerVR2 (CLX2) ID */

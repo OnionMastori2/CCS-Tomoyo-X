@@ -15,13 +15,23 @@ static float    s_zb[W * H];
 
 typedef struct { int w, h; uint32_t px[1]; } SoftTex;
 
-static void *tex_create(int w, int h, const uint32_t *argb, int store)
+static uint32_t widen(uint32_t p, int store)
+{
+    #define E(v, n) (((v) << (8 - (n))) | ((v) >> (2 * (n) - 8)))
+    if (store == RTEX_565) return 0xFF000000u | E((p >> 11) & 31, 5) << 16 | E((p >> 5) & 63, 6) << 8 | E(p & 31, 5);
+    if (store == RTEX_1555) return ((p >> 15) & 1 ? 0xFF000000u : 0) | E((p >> 10) & 31, 5) << 16 | E((p >> 5) & 31, 5) << 8 | E(p & 31, 5);
+    return ((p >> 12) & 15) * 0x11000000u | ((p >> 8) & 15) * 0x110000u | ((p >> 4) & 15) * 0x1100u | (p & 15) * 0x11u;
+    #undef E
+}
+static void *tex_create(int w, int h, const void *px, int store)
 {
     SoftTex *t = (SoftTex *)malloc(sizeof(SoftTex) + (size_t)w * h * 4);
-    (void)store;
+    const uint32_t *argb;
+    int n;
     if (!t) return 0;
-    t->w = w; t->h = h;
-    memcpy(t->px, argb, (size_t)w * h * 4);
+    t->w = w; t->h = h; argb = t->px;
+    if (store == RTEX_8888) memcpy(t->px, px, (size_t)w * h * 4);
+    else for (n = 0; n < w * h; n++) t->px[n] = widen(((const uint16_t *)px)[n], store);
     if (getenv("CCS_DUMP_TEX")) {                 /* tex_NNN.ppm, alpha dropped */
         static int n;
         char name[32];
